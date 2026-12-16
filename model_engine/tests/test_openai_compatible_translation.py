@@ -56,7 +56,6 @@ class OpenAICompatibleTranslationTests(unittest.TestCase):
                 registry=registry,
                 preferred_model_id=OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID,
                 config={
-                    "skip_provider_resolution": True,
                     "source_language": "Japanese",
                     "target_language": "Korean",
                 },
@@ -167,7 +166,6 @@ def _stage_request(workspace_dir: Path) -> StageRequest:
             )
         },
         stage_config={
-            "skip_provider_resolution": True,
             "base_url": "http://127.0.0.1:1234/v1",
             "source_language": "Japanese",
             "target_language": "Korean",

@@ -63,7 +63,7 @@ class IpcStageTests(unittest.TestCase):
     def test_process_stage_receives_credential_env_from_orchestrator(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             resolver = DefaultCredentialResolver(
-                credentials_file=_write_local_credentials(tmpdir, provider="nanobanana", api_key="local-secret"),
+                credentials_file=_write_local_credentials(tmpdir, provider="gemini", api_key="local-secret"),
                 environ={},
             )
             orchestrator = PipelineOrchestrator(credential_resolver=resolver)
@@ -76,13 +76,14 @@ class IpcStageTests(unittest.TestCase):
                 ProcessStage(
                     "inpaint",
                     handler="model_engine.stages.ipc_demo:echo_provider_env",
+                    config={"provider": "gemini"},
                 )
             ]
 
             result = orchestrator.run(document=document, stages=stages, runtime_context=runtime_context)
 
             self.assertEqual(StageStatus.SUCCEEDED, result.status)
-            self.assertEqual("nanobanana", result.stage_reports[0].metrics["provider_name"])
+            self.assertEqual("gemini", result.stage_reports[0].metrics["provider_name"])
             self.assertEqual("yes", result.stage_reports[0].metrics["secret_present"])
             self.assertEqual("user_personal_persisted", result.stage_reports[0].metrics["credential_source"])
 

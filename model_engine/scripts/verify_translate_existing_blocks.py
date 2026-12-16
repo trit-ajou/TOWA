@@ -204,7 +204,7 @@ def _ui_translate_payload() -> dict[str, Any]:
             "target_regions": [],
             "selected_layer_ids": [],
             "metadata": {
-                "translation_backend": "openai_compatible",
+                "translation_provider": "openai_compatible",
                 "openai_compatible_base_url": "http://127.0.0.1:1234/v1",
                 "translation_model_name": "verify-fake-translator",
             },

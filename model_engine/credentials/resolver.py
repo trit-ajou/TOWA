@@ -10,6 +10,7 @@ from typing import Optional
 from ..config.runtime_config import load_runtime_config, runtime_config_value
 from ..contracts.credentials import BillingMode, CredentialBinding, CredentialSource, ResolvedCredential
 from ..contracts.stages import ExecutionMode, StageRuntimeContext
+from ..providers import BUILTIN_PROVIDERS, CredentialKind, ProviderRegistry, ProviderSpec
 from .policy import is_personal_saas
 
 
@@ -38,7 +39,9 @@ class DefaultCredentialResolver(CredentialResolver):
         environ: Optional[dict[str, str]] = None,
         credentials_file: Optional[str] = None,
         runtime_config: Optional[dict[str, object]] = None,
+        providers: Optional[ProviderRegistry] = None,
     ) -> None:
+        self._providers = providers or BUILTIN_PROVIDERS
         self._environ = environ if environ is not None else dict(os.environ)
         self._runtime_config = (
             runtime_config
@@ -57,55 +60,68 @@ class DefaultCredentialResolver(CredentialResolver):
         runtime_context: StageRuntimeContext,
         stage_config: dict[str, object],
     ) -> tuple[dict[str, CredentialBinding], dict[str, ResolvedCredential]]:
-        provider = self._provider_for_stage(stage_name, stage_config)
-        if provider is None:
+        provider_id = stage_config.get("provider")
+        if not isinstance(provider_id, str) or not provider_id:
+            # Stages that call no external provider (detection, OCR, planning).
             return {}, {}
+        spec = self._providers.get(provider_id)
+        if runtime_context.mode not in spec.modes:
+            raise CredentialResolutionError(
+                f"Provider {provider_id} is not available in {runtime_context.mode.value} mode"
+            )
+        if spec.credential_kind is CredentialKind.CODEX_LOGIN:
+            return self._worker_identity_binding(provider_id)
 
-        session_secret = runtime_context.session_provider_secrets.get(provider)
+        session_secret = runtime_context.session_provider_secrets.get(provider_id)
         if runtime_context.mode is ExecutionMode.SAAS:
             if is_personal_saas(runtime_context):
+                if not spec.personal_saas:
+                    raise CredentialResolutionError(f"Personal key mode does not offer provider={provider_id}")
                 # Personal-key mode skips the platform credit hold, so it must never
                 # fall back to the platform key: the user's key or nothing.
                 if not session_secret:
                     raise CredentialResolutionError(
-                        f"Personal key mode requires your own key for provider={provider}"
+                        f"Personal key mode requires your own key for provider={provider_id}"
                     )
-                return self._session_binding(provider, session_secret)
+                return self._session_binding(provider_id, session_secret)
             # Platform mode is billed to credits: always the platform key, even if
             # the request happens to carry a user key.
-            return self._resolve_platform_binding(provider)
+            return self._resolve_platform_binding(spec)
 
         # Local: a per-request key wins, else the locally persisted one.
         if session_secret:
-            return self._session_binding(provider, session_secret)
-        return self._resolve_local_binding(provider, runtime_context)
+            return self._session_binding(provider_id, session_secret)
+        return self._resolve_local_binding(spec)
 
-    def _provider_for_stage(self, stage_name: str, stage_config: dict[str, object]) -> Optional[str]:
-        if bool(stage_config.get("skip_provider_resolution")):
-            return None
-
-        explicit_provider = stage_config.get("provider")
-        if isinstance(explicit_provider, str) and explicit_provider:
-            return explicit_provider
-
-        if stage_name == "inpaint":
-            return "nanobanana"
-        if stage_name == "translation":
-            return "translation_provider"
-        return None
-
-    def _resolve_platform_binding(
+    def _worker_identity_binding(
         self,
         provider: str,
     ) -> tuple[dict[str, CredentialBinding], dict[str, ResolvedCredential]]:
-        env_key = _platform_api_key_env(provider)
+        # The provider runs on this machine's own sign-in (e.g. Codex CLI); there is no secret to hand over.
+        binding = CredentialBinding(
+            provider=provider,
+            credential_source=CredentialSource.WORKER_IDENTITY,
+            credential_id=f"worker/{provider}",
+            credential_version="login",
+            billing_mode=BillingMode.USER_DIRECT,
+        )
+        return {"primary_provider": binding}, {"primary_provider": ResolvedCredential(binding=binding)}
+
+    def _resolve_platform_binding(
+        self,
+        spec: ProviderSpec,
+    ) -> tuple[dict[str, CredentialBinding], dict[str, ResolvedCredential]]:
+        provider = spec.provider_id
+        env_key = spec.platform_key_env
         secret = runtime_config_value(
             self._runtime_config,
             env_key,
-            aliases=_provider_api_key_aliases(provider),
+            aliases=provider_api_key_aliases(provider),
             environ=self._environ,
         )
         if not secret:
+            if spec.credential_kind is CredentialKind.OPTIONAL_API_KEY:
+                return {}, {}
             raise CredentialResolutionError(
                 f"Missing platform credential for provider={provider} env={env_key}"
             )
@@ -145,11 +161,13 @@ class DefaultCredentialResolver(CredentialResolver):
 
     def _resolve_local_binding(
         self,
-        provider: str,
-        runtime_context: StageRuntimeContext,
+        spec: ProviderSpec,
     ) -> tuple[dict[str, CredentialBinding], dict[str, ResolvedCredential]]:
+        provider = spec.provider_id
         persisted = self._read_persisted_provider(provider)
         if not persisted:
+            if spec.credential_kind is CredentialKind.OPTIONAL_API_KEY:
+                return {}, {}
             raise CredentialResolutionError(
                 f"Missing local credential for provider={provider} file={self._credentials_file}"
             )
@@ -178,22 +196,16 @@ class DefaultCredentialResolver(CredentialResolver):
         return entry
 
 
-def _platform_api_key_env(provider: str) -> str:
-    normalized = provider.upper().replace("-", "_")
-    return f"TOWA_PLATFORM_PROVIDER_{normalized}_API_KEY"
-
-
 def _platform_version_env(provider: str) -> str:
     normalized = provider.upper().replace("-", "_")
     return f"TOWA_PLATFORM_PROVIDER_{normalized}_CREDENTIAL_VERSION"
 
 
-def _provider_api_key_aliases(provider: str) -> tuple[str, ...]:
+def provider_api_key_aliases(provider: str) -> tuple[str, ...]:
     normalized = provider.upper().replace("-", "_")
     return (
         f"TOWA_{normalized}_API_KEY",
         f"{provider}_api_key",
-        f"inpaint.{provider}_api_key",
         f"providers.{provider}.api_key",
     )
 

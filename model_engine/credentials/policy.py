@@ -5,17 +5,17 @@ A signed-in web (SaaS) user runs AI in one of two credential modes:
 - platform (default): the shared platform key, billed to their credits through
   a service_engine usage hold (which also enforces the optional cloud password).
 - personal: their own provider key, sent per request as
-  ``runtime_context.session_provider_secrets``. No usage hold, and never a
-  fallback to the platform key.
+  ``runtime_context.session_provider_secrets[<provider id>]``. No usage hold, and
+  never a fallback to the platform key.
 
-The client only picks the mode and one of PERSONAL_PROVIDERS; endpoints and
-models are decided server-side. See model_engine/docs/SESSION_AND_CREDENTIAL_IMPLEMENTATION.md §5.
+The client only picks the mode and a provider the registry marks ``personal_saas``;
+endpoints and models are decided server-side.
+See model_engine/docs/SESSION_AND_CREDENTIAL_IMPLEMENTATION.md §5.
 """
 from __future__ import annotations
 
 from ..contracts.stages import ExecutionMode, StageRuntimeContext
-
-PERSONAL_PROVIDERS = ("factchat", "gemini")
+from ..providers import BUILTIN_PROVIDERS
 
 
 def is_personal_saas(runtime_context: StageRuntimeContext) -> bool:
@@ -30,4 +30,4 @@ def personal_provider(runtime_context: StageRuntimeContext) -> str | None:
     if not is_personal_saas(runtime_context):
         return None
     provider = runtime_context.metadata.get("personal_provider")
-    return provider if provider in PERSONAL_PROVIDERS else None
+    return provider if provider in BUILTIN_PROVIDERS.personal_saas_ids() else None

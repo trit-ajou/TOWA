@@ -66,7 +66,7 @@ class VertexTranslationTests(unittest.TestCase):
                 registry=registry,
                 preferred_model_id=VERTEX_TRANSLATION_MODEL_ID,
                 config={
-                    "provider": "translation_provider",
+                    "provider": "gemini",
                     "source_language": "Japanese",
                     "target_language": "Korean",
                 },
@@ -88,9 +88,9 @@ class VertexTranslationTests(unittest.TestCase):
 
 def _stage_request(workspace_dir: Path) -> StageRequest:
     binding = CredentialBinding(
-        provider="translation_provider",
+        provider="gemini",
         credential_source=CredentialSource.USER_PERSONAL_SESSION,
-        credential_id="session/translation_provider/active",
+        credential_id="session/gemini/active",
         credential_version="session",
         billing_mode=BillingMode.USER_DIRECT,
     )
@@ -135,7 +135,7 @@ def _stage_request(workspace_dir: Path) -> StageRequest:
             )
         },
         stage_config={
-            "provider": "translation_provider",
+            "provider": "gemini",
             "source_language": "Japanese",
             "target_language": "Korean",
         },
@@ -146,7 +146,7 @@ def _stage_request(workspace_dir: Path) -> StageRequest:
         runtime_context=StageRuntimeContext(
             mode=ExecutionMode.LOCAL,
             workspace_uri=workspace_dir.resolve().as_uri(),
-            session_provider_secrets={"translation_provider": "test-key"},
+            session_provider_secrets={"gemini": "test-key"},
         ),
     )
 

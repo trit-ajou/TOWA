@@ -97,8 +97,8 @@ class ModelMergeTests(unittest.TestCase):
         registry.register(
             FakeAdapter(
                 StageManifest(
-                    model_id="nanobanana_platform",
-                    adapter_id="adapter.nanobanana.platform",
+                    model_id="gemini_platform",
+                    adapter_id="adapter.gemini.platform",
                     stage_kind=StageKind.INPAINT,
                     required_artifact_kinds=["bitmap"],
                     produced_artifact_kinds=["bitmap"],
@@ -174,7 +174,7 @@ def _stage_request(stage_name: str, *, credential_source: Optional[CredentialSou
         if credential_source is CredentialSource.PLATFORM_MANAGED:
             billing_mode = BillingMode.PLATFORM_CREDIT
         credential_bindings["primary_provider"] = CredentialBinding(
-            provider="nanobanana",
+            provider="gemini",
             credential_source=credential_source,
             credential_id="test/provider/default",
             credential_version="2026-03-27",
