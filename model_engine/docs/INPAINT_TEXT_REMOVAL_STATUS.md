@@ -24,16 +24,14 @@
    - task 단위에는 `expanded_bbox`, `mask_artifact_ref`, `source_artifact_ref`, `target_layer_id`가 들어간다.
 
 3. `inpaint`
-   - Mindlogic/Imagen provider에는 원본 페이지 bitmap 1장만 보낸다.
+   - provider(`stage_config.provider`)에는 원본 페이지 bitmap 1장만 보낸다.
    - provider에는 mask guide를 보내지 않는다.
    - provider raw output은 `provider_output_bitmap`으로 별도 보존한다.
    - UI용 `inpainting_layer_bitmap`은 provider raw output을 그대로 쓰지 않고, 내부 mask로 잘라낸 투명 layer로 만든다.
 
 ## 현재 설정
 
-- provider: `mindlogic`
-- model: `imagen-3.0-capability-001`
-- endpoint: `/v1/api/google/models/edit-image`
+- provider: 서버 설정 `TOWA_INPAINT_PROVIDER`(기본 `gemini`), local은 요청 metadata `inpaint_provider`로도 고른다. 모델 기본값은 provider 레지스트리에 있다
 - provider call mode: `full_page_single_call`
 - provider reference image count: `1`
 - provider mask guide: `no`
@@ -56,6 +54,8 @@
 현재 기본값은 `mask_artifact + output_mask_dilate_radius=2`다. 이 방식은 텍스트 획 주변만 좁게 덮어서 "오직 글자만 지우기" 목표에 더 가깝다.
 
 ## 라이브 확인 결과
+
+아래는 provider가 `mindlogic`(현 `factchat`)·`imagen-3.0-capability-001`이던 시점의 확인이다.
 
 비교 이미지:
 
@@ -82,8 +82,10 @@
 
 - `model_engine/api/jobs.py`
   - API `inpaint` stage wiring과 `output_mask_mode`, `output_mask_dilate_radius` 설정.
-- `model_engine/builtin_models/nanobanana_inpaint.py`
-  - Mindlogic/Nanobanana provider 호출, provider raw artifact 저장, local cleanup, 최종 transparent layer 합성.
+- `model_engine/builtin_models/inpaint.py`
+  - provider 호출(레지스트리 경유), provider raw artifact 저장.
+- `model_engine/builtin_models/inpaint_compositing.py`
+  - local cleanup, 최종 transparent layer 합성.
 - `model_engine/stages/mask_or_erase_planning.py`
   - text region별 `erase_mask`와 `inpaint_tasks` 생성.
 - `model_engine/tests/test_job_executor.py`

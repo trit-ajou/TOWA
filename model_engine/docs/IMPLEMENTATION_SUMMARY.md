@@ -20,7 +20,7 @@
   - `http_api`
 - built-in `text_detection=CRAFT`
 - 규칙 기반 `mask_or_erase_planning`
-- built-in `inpaint=nanobanana`
+- built-in `inpaint` (provider 레지스트리로 provider 선택)
 - placeholder `job API`
   - `POST /v1/jobs`
   - `GET /v1/jobs/{job_id}`
@@ -164,7 +164,7 @@ service 쪽 public enum이 바뀌면 이 임시 매핑은 제거 가능하다.
 - model registry / custom model 로딩
 - CRAFT `text_regions` 생성
 - planner mask/task 생성
-- nanobanana 전체 페이지 출력 + 로컬 mask 합성
+- provider 전체 페이지 출력 + 로컬 mask 합성
 - provider output resize normalization
 - failure snapshot 보존
 - placeholder job lifecycle

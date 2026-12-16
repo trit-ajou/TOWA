@@ -15,6 +15,16 @@
 - `NEXT_SESSION_HANDOFF.md`: 다음 세션 시작 시 바로 읽을 상태 요약과 우선순위 메모
 - `SPEC.md`, `../docs/http-contract.md`: 외부 엔진 경계와 SaaS/local 계약 참고
 
+## 2026-12-16 — AI provider 일급 레지스트리
+
+- `providers/`: provider를 벤더 단위(`gemini`, `factchat`, `openai`, `openai_compatible`, `codex_cli`)로 정의하는 `ProviderSpec`·`ProviderRegistry`. 기능(`image_edit`, `text_chat`), 키 종류, 실행 모드, SaaS 개인 키 허용을 provider마다 선언. 개요: `../../docs/ai-provider-registry.md`
+- 이미지 편집 클라이언트: Gemini·FactChat은 기존 코드 이전, OpenAI Images edits(JSON, 마스크 지원)와 Codex CLI(사용자 설정 무시·읽기 전용 샌드박스·도구 호출 감시 게이트) 신규
+- inpaint: `builtin.nanobanana.inpaint`·`builtin.mindlogic.inpaint`를 provider 무관한 `builtin.inpaint` 하나로 통합하고, 1013줄 모듈을 `inpaint.py`·`inpaint_compositing.py`·`inpaint_artifacts.py`로 분리. 합성·Telea 정리 동작은 그대로
+- credentials: 키를 provider id로 해석. stage 이름 기반 기본 provider와 `skip_provider_resolution` 제거, `codex_cli`는 `worker_identity` binding(local 전용)
+- `api/provider_routing.py`: `jobs.py`의 provider 라우팅을 이동. 서버 설정 키 `TOWA_TRANSLATION_BACKEND` → `TOWA_TRANSLATION_PROVIDER`(provider id), 플랫폼 키 `TOWA_PLATFORM_PROVIDER_<ID>_API_KEY`
+- 샘플·평가 스크립트는 같은 라우팅과 `scripts/provider_cli.py`를 쓴다. 쓰이지 않던 Mindlogic Google edit 경로와 probe 스크립트 제거
+- 테스트: provider 레지스트리, 이미지 편집 클라이언트(OpenAI 요청 형식, Codex 게이트), inpaint stage, credential·라우팅 계약. 전체 unittest 통과
+
 ## 2026-09-28 — SaaS credential mode 분리 + provider 라우팅 보안 수정
 
 - `credentials/policy.py`: SaaS를 platform mode(기본, 플랫폼 키 + usage hold)와 personal mode(`metadata.credential_mode=personal`, `personal_provider` ∈ factchat·gemini, 사용자 키만·hold 없음·platform fallback 금지)로 분리. 임시 운영 방침 — `SESSION_AND_CREDENTIAL_IMPLEMENTATION.md` §5.4
