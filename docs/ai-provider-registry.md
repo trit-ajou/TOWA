@@ -32,7 +32,7 @@
 1. SaaS 개인 키 모드: 사용자가 고른 provider의 기본 모델
 2. local: 요청 metadata `<stage>_provider`, `<stage>_model_name`, `openai_compatible_base_url`. SaaS는 이 값을 무시한다
 3. 서버 설정: `TOWA_<STAGE>_PROVIDER`, `TOWA_<STAGE>_MODEL_NAME`
-4. 기본값: inpaint `gemini`, translation `openai_compatible`
+4. 기본값: inpaint `gemini`, translation `openai_compatible`(서버의 `TOWA_<STAGE>_MODEL_NAME`은 이 기본 provider에도 적용)
 
 모델 이름은 같은 단계에서 고른 provider와 함께일 때만 쓴다.
 

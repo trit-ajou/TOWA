@@ -5,7 +5,7 @@ Precedence, decided per stage:
 2. Local mode: the client's runtime metadata (`<stage>_provider`, `<stage>_model_name`,
    `openai_compatible_base_url`). SaaS ignores these so a client can never redirect
    the platform key to another endpoint or model.
-3. Server runtime config (`TOWA_<STAGE>_PROVIDER`, `TOWA_<STAGE>_MODEL_NAME`).
+3. Server runtime config (`TOWA_<STAGE>_PROVIDER`, else the built-in default; `TOWA_<STAGE>_MODEL_NAME`).
 A model name only applies together with the provider chosen at the same level.
 """
 from __future__ import annotations
@@ -87,10 +87,10 @@ def _choose(
     client_provider = _client_metadata(runtime_context, f"{stage}_provider")
     if client_provider:
         return str(client_provider), _optional_str(_client_metadata(runtime_context, f"{stage}_model_name"))
-    configured = runtime_config_value(runtime_config, f"TOWA_{stage.upper()}_PROVIDER")
-    if configured:
-        return configured, _optional_str(runtime_config_value(runtime_config, f"TOWA_{stage.upper()}_MODEL_NAME"))
-    return default_provider, None
+    # The server's model setting also covers its default provider (a deployment may pin
+    # only the model, e.g. the translation model of the default openai_compatible server).
+    provider = runtime_config_value(runtime_config, f"TOWA_{stage.upper()}_PROVIDER") or default_provider
+    return provider, _optional_str(runtime_config_value(runtime_config, f"TOWA_{stage.upper()}_MODEL_NAME"))
 
 
 def _client_metadata(runtime_context: StageRuntimeContext, key: str) -> object | None:

@@ -139,6 +139,11 @@ class SaasRoutingIsServerDecidedTests(unittest.TestCase):
         )
         self.assertEqual({"provider": "factchat", "model_name": "runtime-model"}, route.config)
 
+    def test_server_model_name_applies_to_the_default_provider(self) -> None:
+        route = translation_route(_ctx(), runtime_config={"TOWA_TRANSLATION_MODEL_NAME": "served-model"})
+        self.assertEqual("openai_compatible", route.config["provider"])
+        self.assertEqual("served-model", route.config["model_name"])
+
     def test_misconfigured_provider_fails_loudly(self) -> None:
         with self.assertRaises(UnknownProviderError):
             inpaint_route(_ctx(), runtime_config={"TOWA_INPAINT_PROVIDER": "nanobanana"})
