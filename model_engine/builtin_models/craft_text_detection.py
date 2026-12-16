@@ -6,7 +6,6 @@ import inspect
 import json
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
 
 import numpy as np
 from PIL import Image
@@ -26,6 +25,7 @@ from ..contracts.stages import (
 from ..contracts.text_regions import TextRegion, TextRegionsPayload
 from ..models.registry import ModelRegistry
 from ..storage import stage_run_slug, stage_transaction_dir
+from ..contracts.artifacts import path_from_file_uri
 
 
 CRAFT_TEXT_DETECTION_MODEL_ID = "builtin.craft.text_detection"
@@ -79,7 +79,7 @@ def run_craft_text_detection(
 ) -> StageResponse:
     started_at = datetime.now(timezone.utc)
     bitmap_artifact = _resolve_bitmap_artifact(request)
-    image_path = _file_path_from_uri(bitmap_artifact.uri)
+    image_path = path_from_file_uri(bitmap_artifact.uri)
     if image_path is None:
         raise RuntimeError(
             "CRAFT text detection currently supports only file:// bitmap artifacts"
@@ -174,12 +174,6 @@ def _resolve_bitmap_artifact(request: StageRequest) -> ArtifactDescriptor:
             return artifact
     raise ValueError("CRAFT text detection requires at least one bitmap artifact")
 
-
-def _file_path_from_uri(uri: str) -> Optional[Path]:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        return None
-    return Path(parsed.path)
 
 
 def _image_size(image_path: Path) -> tuple[int, int]:

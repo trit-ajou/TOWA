@@ -4,21 +4,17 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from urllib.parse import urlparse
 
 from PIL import Image
 
-from ..contracts.artifacts import ArtifactDescriptor, ArtifactStatus
+from ..contracts.artifacts import ArtifactDescriptor, ArtifactStatus, require_file_path
 from ..contracts.patches import PatchOperation
 from ..contracts.stages import StageReport, StageRequest, StageResponse, StageStatus
 from ..storage import stage_run_slug, stage_transaction_dir
 
 
 def file_path_from_uri(uri: str) -> Path:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        raise RuntimeError("Inpaint currently supports only file:// artifacts")
-    return Path(parsed.path)
+    return require_file_path(uri, owner="Inpaint")
 
 
 def write_inpainted_bitmap(

@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import sys
 from typing import Callable, Optional
-from urllib.parse import unquote, urlparse
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -23,7 +22,7 @@ from model_engine.builtin_models import (
     register_craft_text_detection_model,
     register_inpaint_model,
 )
-from model_engine.contracts.artifacts import ArtifactDescriptor
+from model_engine.contracts.artifacts import ArtifactDescriptor, require_file_path
 from model_engine.contracts.document_ir import DocumentIR
 from model_engine.contracts.models import StageKind
 from model_engine.contracts.stages import ExecutionMode, StageRequest, StageResponse, StageRuntimeContext
@@ -746,7 +745,7 @@ def _copy_image_artifact(
     destination: Path,
     expected_size: tuple[int, int],
 ) -> Path:
-    source = _file_path_from_uri(artifact.uri)
+    source = require_file_path(artifact.uri, owner="evaluate_inpaint_preservation")
     with Image.open(source) as image:
         output = _ensure_size(image.convert("RGBA"), expected_size)
         output.save(destination)
@@ -792,12 +791,6 @@ def _page_id(index: int, image_path: Path) -> str:
         slug = "page"
     return f"{index:04d}_{slug}"
 
-
-def _file_path_from_uri(uri: str) -> Path:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        raise ValueError(f"Expected file:// artifact URI, got {uri}")
-    return Path(unquote(parsed.path))
 
 
 if __name__ == "__main__":

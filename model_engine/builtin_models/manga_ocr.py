@@ -3,9 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
 
 from PIL import Image
 
@@ -19,6 +17,7 @@ from ..contracts.stages import ExecutionMode, StageReport, StageRequest, StageRe
 from ..contracts.text_regions import TextRegion, text_regions_payload_from_mapping
 from ..models.registry import ModelRegistry
 from ..storage import stage_run_slug, stage_transaction_dir
+from ..contracts.artifacts import require_file_path
 
 
 MANGA_OCR_MODEL_ID = "builtin.manga_ocr.recognizer"
@@ -82,9 +81,9 @@ def run_manga_ocr(
     started_at = datetime.now(timezone.utc)
     bitmap_artifact = _resolve_bitmap_artifact(request)
     text_regions_artifact = _resolve_text_regions_artifact(request)
-    image_path = _file_path_from_uri(bitmap_artifact.uri)
+    image_path = require_file_path(bitmap_artifact.uri, owner="manga-ocr")
     text_regions_payload = text_regions_payload_from_mapping(
-        json.loads(_file_path_from_uri(text_regions_artifact.uri).read_text(encoding="utf-8"))
+        json.loads(require_file_path(text_regions_artifact.uri, owner="manga-ocr").read_text(encoding="utf-8"))
     )
     stage_config = dict(request.stage_config)
     recognizer = recognize_region_fn or _recognize_with_manga_ocr
@@ -201,12 +200,6 @@ def _resolve_text_regions_artifact(request: StageRequest) -> ArtifactDescriptor:
             return artifact
     raise ValueError("manga-ocr requires a text_regions artifact")
 
-
-def _file_path_from_uri(uri: str) -> Path:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        raise RuntimeError("manga-ocr currently supports only file:// artifacts")
-    return Path(parsed.path)
 
 
 def _recognize_text_blocks(

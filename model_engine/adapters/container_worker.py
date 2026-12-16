@@ -6,7 +6,6 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 import subprocess
 from typing import Mapping, Optional
-from urllib.parse import urlparse
 
 from ..contracts.artifacts import ArtifactDescriptor
 from ..contracts.models import RuntimeMount, StageManifest
@@ -14,6 +13,7 @@ from ..contracts.stages import StageRequest, StageResponse
 from ..ipc.process_stage import build_stage_env
 from ..ipc.serde import stage_request_to_data, stage_response_from_data
 from .base import ModelAdapter
+from ..contracts.artifacts import path_from_file_uri
 
 
 class ContainerWorkerModelAdapter(ModelAdapter):
@@ -139,7 +139,7 @@ def _rewrite_request_for_container(
 
     workspace_host_path: Optional[Path] = None
     if runtime_context is not None:
-        workspace_host_path = _file_uri_to_path(runtime_context.workspace_uri)
+        workspace_host_path = path_from_file_uri(runtime_context.workspace_uri)
         if workspace_host_path is not None:
             mounts.append(
                 RuntimeMount(
@@ -182,7 +182,7 @@ def _rewrite_artifact_uri(
 
 
 def _rewrite_file_uri(uri: str, path_mappings: list[RuntimeMount]) -> str:
-    host_path = _file_uri_to_path(uri)
+    host_path = path_from_file_uri(uri)
     if host_path is None:
         return uri
 
@@ -197,12 +197,6 @@ def _rewrite_file_uri(uri: str, path_mappings: list[RuntimeMount]) -> str:
         return _path_to_file_uri(container_path)
     return uri
 
-
-def _file_uri_to_path(uri: str) -> Optional[Path]:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        return None
-    return Path(parsed.path)
 
 
 def _path_to_file_uri(path: PurePosixPath) -> str:

@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 
@@ -13,6 +12,7 @@ from ..contracts.patches import PatchOperation
 from ..contracts.stages import StageReport, StageRequest, StageResponse, StageStatus
 from ..contracts.text_regions import text_regions_payload_from_mapping
 from ..storage import stage_run_slug, stage_transaction_dir
+from ..contracts.artifacts import require_file_path
 
 
 def run_mask_or_erase_planning(request: StageRequest) -> StageResponse:
@@ -20,9 +20,9 @@ def run_mask_or_erase_planning(request: StageRequest) -> StageResponse:
     source_artifact = _resolve_bitmap_artifact(request)
     regions_artifact = _resolve_text_regions_artifact(request)
     text_regions = text_regions_payload_from_mapping(
-        json.loads(_file_path_from_uri(regions_artifact.uri).read_text(encoding="utf-8"))
+        json.loads(require_file_path(regions_artifact.uri, owner="mask_or_erase_planning").read_text(encoding="utf-8"))
     )
-    source_path = _file_path_from_uri(source_artifact.uri)
+    source_path = require_file_path(source_artifact.uri, owner="mask_or_erase_planning")
     with Image.open(source_path) as image:
         image_width, image_height = image.size
 
@@ -179,12 +179,6 @@ def _resolve_text_regions_artifact(request: StageRequest) -> ArtifactDescriptor:
         if artifact.kind == "text_regions":
             return artifact
     raise ValueError("mask_or_erase_planning requires a text_regions artifact")
-def _file_path_from_uri(uri: str) -> Path:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        raise RuntimeError("mask_or_erase_planning currently supports only file:// artifacts")
-    return Path(parsed.path)
-
 
 def _expand_bbox(
     bbox: dict[str, float],

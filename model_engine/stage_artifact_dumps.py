@@ -8,7 +8,6 @@ import re
 import shutil
 import traceback
 from typing import Any
-from urllib.parse import urlparse
 
 from .contracts.artifacts import ArtifactDescriptor
 from .contracts.document_ir import DocumentIR
@@ -21,6 +20,7 @@ from .ipc.serde import (
 )
 from .logging_utils import redact_sensitive_data
 from .storage import stage_transaction_dir
+from .contracts.artifacts import path_from_file_uri
 
 
 STAGE_DUMP_ENV = "TOWA_MODEL_ENGINE_STAGE_DUMP"
@@ -171,7 +171,7 @@ def _copy_artifacts(
             "source_uri": descriptor.uri,
             "phase": phase,
         }
-        source_path = _file_path_from_uri(descriptor.uri)
+        source_path = path_from_file_uri(descriptor.uri)
         if source_path is None:
             entry["copied"] = False
             entry["reason"] = "unsupported_uri"
@@ -201,12 +201,6 @@ def _copy_artifacts(
         copied.append(entry)
     return copied
 
-
-def _file_path_from_uri(uri: str) -> Path | None:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        return None
-    return Path(parsed.path)
 
 
 def _dump_filename(artifact_ref: str, source_path: Path) -> str:
