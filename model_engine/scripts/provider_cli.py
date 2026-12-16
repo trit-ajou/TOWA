@@ -6,6 +6,7 @@ secrets keyed by provider id, the same shape the UI sends.
 from __future__ import annotations
 
 import argparse
+import os
 from typing import Mapping, Optional
 
 from model_engine.api.provider_routing import StageRoute, inpaint_route, translation_route
@@ -30,16 +31,18 @@ def provider_api_key(
     spec = BUILTIN_PROVIDERS.get(provider_id)
     if spec.credential_kind is CredentialKind.CODEX_LOGIN:
         return None
-    env_key = api_key_env or spec.platform_key_env
-    key = runtime_config_value(
+    # runtime_config_value only reads its first name from the environment, so the
+    # env vars a developer is likely to export are checked here explicitly.
+    env_names = [api_key_env] if api_key_env else [f"TOWA_{provider_id.upper()}_API_KEY", spec.platform_key_env]
+    key = next((os.environ[name] for name in env_names if os.environ.get(name)), None) or runtime_config_value(
         load_runtime_config() if runtime_config is None else runtime_config,
-        env_key,
+        spec.platform_key_env,
         aliases=provider_api_key_aliases(provider_id),
     )
     if not key and spec.credential_kind is CredentialKind.API_KEY:
         raise SystemExit(
-            f"Missing {provider_id} API key. Set {env_key} (or TOWA_{provider_id.upper()}_API_KEY) "
-            "or providers.<id>.api_key in runtime_config.json."
+            f"Missing {provider_id} API key. Set {' or '.join(env_names)}, "
+            f"or providers.{provider_id}.api_key in runtime_config.json."
         )
     return key or None
 
