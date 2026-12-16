@@ -4,6 +4,13 @@
 
 ---
 
+## 2026-12-16
+
+### 21:41 — 개인 키를 provider id 하나로 전송
+- 배경: model_engine이 AI provider를 벤더 단위 레지스트리(`gemini`, `factchat`, `openai`, `openai_compatible`, `codex_cli`)로 관리하게 되어, 키도 provider id 하나에 묶인다. 이전에는 같은 키를 stage별 이름 두 개(`openai_compatible`·`mindlogic`, `translation_provider`·`nanobanana`)로 중복 전송했다
+- `src/ai/ai-credentials.ts`: `session_provider_secrets`를 `{ [personal_provider]: key }` 하나로 보냄. stage별 이름 매핑(`PROVIDER_SECRET_IDS`) 제거
+- 검증: UI vitest 60 통과. `vue-tsc`는 로컬에 `@bitmappery`·`vuex` 타입이 없어 기존 오류만 출력(변경 파일 오류 없음)
+
 ## 2026-09-28
 
 ### 16:15 — AI 사용 방식 선택: 클라우드(서비스 키) / 개인 키(FactChat·Gemini)
