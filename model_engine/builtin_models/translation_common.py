@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict
-from datetime import datetime, timezone
 import json
+from dataclasses import asdict, replace
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ..contracts.artifacts import ArtifactDescriptor
@@ -12,7 +12,6 @@ from ..contracts.patches import PatchOperation
 from ..contracts.stages import StageReport, StageRequest, StageResponse, StageStatus
 from ..contracts.translated_text_blocks import TranslatedTextBlocksPayload
 from ..storage import stage_run_slug, stage_transaction_dir
-
 
 _TRANSLATED_TEXT_BLOCKS_MEDIA_TYPE = "application/json"
 
@@ -26,6 +25,9 @@ def resolve_source_blocks(request: StageRequest, *, engine_name: str) -> list[Te
             f"{engine_name} requires text blocks with source_lang_text. "
             "Run detect first and submit the detected text_blocks to translate."
         )
+    ids = [b.block_id for b in source_blocks]
+    if len(set(ids)) != len(ids) or any(not i.strip() for i in ids):
+        raise ValueError("Source block IDs must be unique and nonempty")
     return source_blocks
 
 
@@ -38,60 +40,36 @@ def apply_translations(
     source_language: str,
     target_language: str,
 ) -> tuple[list[TextBlock], list[str], dict[str, Any]]:
-    warnings: list[str] = []
-    by_block_id = {
-        entry["block_id"]: entry["translated_text"]
-        for entry in translation_entries
-        if entry["block_id"]
-    }
-    translated_blocks: list[TextBlock] = []
-    translated_count = 0
-    missing_count = 0
-    used_positional_alignment = False
-
-    for index, block in enumerate(source_blocks):
-        translated_text = by_block_id.get(block.block_id, "")
-        if not translated_text and index < len(translation_entries):
-            positional_text = translation_entries[index]["translated_text"]
-            if positional_text:
-                translated_text = positional_text
-                used_positional_alignment = True
-
-        if translated_text:
-            translated_count += 1
-        else:
-            missing_count += 1
-
-        translated_blocks.append(
-            TextBlock(
-                block_id=block.block_id,
-                source_lang_text=block.source_lang_text,
-                translated_text=translated_text,
-                polygon=list(block.polygon),
-                bbox=dict(block.bbox),
-                reading_order=block.reading_order,
-                speaker=block.speaker,
-                style_hint=dict(block.style_hint),
-                font_hint=dict(block.font_hint),
-                writing_mode=block.writing_mode,
-                source_region_ref=block.source_region_ref,
-            )
-        )
-
-    if used_positional_alignment:
-        warnings.append("translation_result_positionally_aligned")
-    if missing_count:
-        warnings.append(f"translation_missing_count={missing_count}")
-
-    return translated_blocks, warnings, {
-        "engine": engine,
-        "model_name": model_name,
-        "source_language": source_language,
-        "target_language": target_language,
-        "source_block_count": len(source_blocks),
-        "translated_count": translated_count,
-        "missing_count": missing_count,
-    }
+    expected = {b.block_id for b in source_blocks if b.source_lang_text.strip()}
+    by_id = {}
+    # Positional recovery can silently give one speaker another speaker's line.
+    for entry in translation_entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid translation entry")
+        key, text = entry.get("block_id"), entry.get("translated_text")
+        if not isinstance(key, str) or key not in expected or key in by_id:
+            raise ValueError("Unexpected or duplicate translation block_id")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Empty or invalid translated_text")
+        by_id[key] = text.strip()
+    if expected != by_id.keys():
+        raise ValueError(f"Missing translations for {len(expected - by_id.keys())} blocks")
+    translated_blocks = [
+        replace(b, translated_text=by_id[b.block_id]) if b.block_id in by_id else b for b in source_blocks
+    ]
+    return (
+        translated_blocks,
+        [],
+        {
+            "engine": engine,
+            "model_name": model_name,
+            "source_language": source_language,
+            "target_language": target_language,
+            "source_block_count": len(source_blocks),
+            "translated_count": len(by_id),
+            "missing_count": 0,
+        },
+    )
 
 
 def build_translation_success_response(
@@ -117,7 +95,7 @@ def build_translation_success_response(
         metadata=metrics,
     )
     artifact_descriptor = write_translated_text_blocks_artifact(request, payload)
-    status = StageStatus.SUCCEEDED if metrics["missing_count"] == 0 else StageStatus.PARTIAL
+    status = StageStatus.SUCCEEDED
     finished_at = datetime.now(timezone.utc)
     report = StageReport(
         stage_name=request.stage_name,
@@ -126,15 +104,7 @@ def build_translation_success_response(
         input_refs=sorted(request.artifacts.keys()),
         output_refs=[artifact_descriptor.artifact_ref],
         warnings=warnings,
-        metrics={
-            "engine": engine,
-            "model_name": model_name,
-            "source_language": source_language,
-            "target_language": target_language,
-            "source_block_count": metrics["source_block_count"],
-            "translated_count": metrics["translated_count"],
-            "missing_count": metrics["missing_count"],
-        },
+        metrics=metrics,
         provider=provider,
         started_at=started_at,
         finished_at=finished_at,
@@ -181,9 +151,7 @@ def write_translated_text_blocks_artifact(
         json.dumps(payload.to_dict(), ensure_ascii=True, indent=2),
         encoding="utf-8",
     )
-    artifact_ref = (
-        f"artifact://{request.pipeline_id}/{request.stage_name}/{run_slug}/translated_text_blocks"
-    )
+    artifact_ref = f"artifact://{request.pipeline_id}/{request.stage_name}/{run_slug}/translated_text_blocks"
     return ArtifactDescriptor(
         artifact_ref=artifact_ref,
         kind="translated_text_blocks",

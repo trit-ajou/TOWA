@@ -60,7 +60,7 @@
 
 ### 10주차 (05/05 ~ 05/11): AI 결과 자동 적용 + 서버 배포 인프라
 - [x] **F4** AI 결과 자동 적용 완성 — `result-applier.ts`로 검출/지움/번역/식자 결과를 textBlock + bitmappery layer로 자동 추가; AiToolbar에서 성공 시 적용 / 실패 시 페이지 상태 롤백; `AiJobsBackend.getArtifact()` backend 추가 (팀 작업 `9740931`)
-- [x] Cloudflare tunnel 기반 서버 배포 인프라 — `deploy.sh` (cron 5분 폴링 + `.env.deploy` 부트스트랩 + 컨테이너 상태 체크), `DEPLOY.md` 운영 가이드, 단일 도메인 분기 (`towa.live`/`api.towa.live`/`model.towa.live`)
+- [x] Cloudflare tunnel 기반 서버 배포 인프라 — `deploy.sh` (cron 5분 폴링 + `.env.deploy` 부트스트랩 + 컨테이너 상태 체크), `docs/deployment/DEPLOY.md` 운영 가이드, 단일 도메인 분기 (`towa.live`/`api.towa.live`/`model.towa.live`)
 - [x] ui-engine 컨테이너 빌드 안정화 — Dockerfile `npm install --legacy-peer-deps --no-audit --no-fund --maxsockets=1` + lock 미포함, vite `optimizeDeps.include: ['lz-string']`
 - [x] `package-lock.json` 추적 해제 (cross-platform native binary 충돌 회피)
 - [x] Landing(`/`) / Login(`/login`) 풀페이지 + 라우터 가드 (`meta.requiresAuth` + `beforeEach` redirect to `/login?redirect=...`) + manga panel × editorial brutalism 디자인 (Bricolage Grotesque + Pretendard 폰트, halftone/grain/marker 유틸)

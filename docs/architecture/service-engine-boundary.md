@@ -138,7 +138,7 @@
 
 ## Pre-Merge Readiness Criteria
 
-- 다른 engine 개발자가 구현 코드를 읽지 않고도 [http-contract.md](http-contract.md), [project-page-storage-boundary.md](project-page-storage-boundary.md), [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)를 보고 역할을 맞출 수 있어야 한다
+- 다른 engine 개발자가 구현 코드를 읽지 않고도 [http-contract.md](../contracts/http-contract.md), [project-page-storage-boundary.md](project-page-storage-boundary.md), [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)를 보고 역할을 맞출 수 있어야 한다
 - OpenAPI와 테스트는 `auth`, `usage`, `project/page snapshot` contract를 고정해야 한다
 - service storage 구현은 bitmappery blob 내부를 해석하지 않아야 한다
 - dev CLI와 migration 경로로 service를 단독 기동하고 상태를 준비할 수 있어야 한다

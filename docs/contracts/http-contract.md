@@ -5,16 +5,16 @@
 
 관련 문서:
 
-- [service-engine-boundary.md](service-engine-boundary.md)
-- [project-page-storage-boundary.md](project-page-storage-boundary.md)
-- [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)
-- [ui-model-implementation.md](ui-model-implementation.md)
+- [service-engine-boundary.md](../architecture/service-engine-boundary.md)
+- [project-page-storage-boundary.md](../architecture/project-page-storage-boundary.md)
+- [ui-model-abstract-boundary.md](../architecture/ui-model-abstract-boundary.md)
+- [ui-model-implementation.md](../architecture/ui-model-implementation.md)
 
 주의:
 
 - `auth`, `usage`, `project/page snapshot`은 현재 구현된 contract다.
 - `UI -> model`, `model -> UI`의 상세 payload/result shape는 이번 단계에서 canonical wire contract로 고정하지 않는다.
-- 현재 저장소 구현을 UI 팀이 맞추기 위한 guide는 [ui-model-implementation.md](ui-model-implementation.md)에 정리한다.
+- 현재 저장소 구현을 UI 팀이 맞추기 위한 guide는 [ui-model-implementation.md](../architecture/ui-model-implementation.md)에 정리한다.
 
 ## Scope
 
@@ -193,7 +193,7 @@ project:{project_id}:page:{page_id}:op:{operation_kind}:v:{attempt_or_revision}
 
 - 큰 비트맵을 inter-engine JSON 본문에 base64로 직접 넣는 것은 채택하지 않는다.
 - service의 page snapshot save/load는 예외적으로 `multipart`를 사용한다.
-- model 관련 큰 결과물 전달 방식은 [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)에 적은 추상 규칙만 고정하고, 구체 wire shape는 미룬다.
+- model 관련 큰 결과물 전달 방식은 [ui-model-abstract-boundary.md](../architecture/ui-model-abstract-boundary.md)에 적은 추상 규칙만 고정하고, 구체 wire shape는 미룬다.
 
 ## Service Engine Endpoints
 
@@ -752,7 +752,7 @@ media validation:
 - model이 service와 직접 통신하는 범위는 auth/usage로 제한한다
 
 세부 payload/result shape, binary handoff, artifact transport는
-[ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)에서 deferred decision으로 관리한다.
+[ui-model-abstract-boundary.md](../architecture/ui-model-abstract-boundary.md)에서 deferred decision으로 관리한다.
 
 ## Model Engine Endpoints
 
@@ -867,9 +867,9 @@ Content-Type: application/json
   - `saas` 또는 `local`
 - `runtime_context.metadata.credential_mode` / `personal_provider` / `runtime_context.session_provider_secrets` (saas, 임시 운영 방침)
   - 없으면 platform mode: 플랫폼 키 + usage hold(크레딧). 실려 온 사용자 키는 무시
-  - `credential_mode="personal"` + `personal_provider` ∈ `factchat`·`gemini` + `session_provider_secrets`(factchat: `openai_compatible`·`mindlogic`, gemini: `translation_provider`·`nanobanana`): 사용자 키만 사용, usage hold 없음, 키가 없으면 stage 실패(플랫폼 키로 대체하지 않음)
+  - `credential_mode="personal"` + `personal_provider` ∈ `factchat`·`gemini` + `session_provider_secrets[<personal_provider>]`: 사용자 키만 사용, usage hold 없음, 키가 없으면 stage 실패(플랫폼 키로 대체하지 않음). 키 이름은 model_engine provider id와 같아서 키 하나가 번역·인페인팅 모두에 쓰인다
   - 알 수 없는 `personal_provider`는 `422 invalid_personal_provider`
-  - saas에서는 `metadata`의 provider 라우팅 override(base_url·api_key·backend·model·inpaint provider)를 무시한다. 상세: `model_engine/docs/SESSION_AND_CREDENTIAL_IMPLEMENTATION.md` §5.4
+  - local에서는 `metadata`의 `translation_provider`·`translation_model_name`·`inpaint_provider`·`inpaint_model_name`·`openai_compatible_base_url`로 provider를 고를 수 있다. saas에서는 이 override를 무시한다. 상세: `model_engine/docs/SESSION_AND_CREDENTIAL_IMPLEMENTATION.md` §5.4
 
 응답 예시:
 

@@ -35,13 +35,11 @@ git clone git@github.com:trit-ajou/TOWA.git ~/TOWA
 crontab -e
 ```
 
-에디터가 열리면 맨 아래에 다음 한 줄을 그대로 붙여넣고 저장 (sh 환경마다 `~`를 못 풀어주는 경우가 있어 절대경로 사용):
+체크아웃 위치가 `~/TOWA`라면 다음 줄을 추가한다.
 
 ```
-*/5 * * * * /home/$(whoami)/TOWA/deploy.sh >> /home/$(whoami)/TOWA/deploy.log 2>&1
+*/5 * * * * "$HOME/TOWA/deploy.sh" >> "$HOME/TOWA/deploy.log" 2>&1
 ```
-
-(위 줄에서 `$(whoami)`는 그대로 두지 말고 본인 username으로 직접 치환. 예: `/home/jy/TOWA/deploy.sh`. cron은 셸 명령 실행이 아니라서 `$(whoami)`를 풀어주지 않음)
 
 등록 확인:
 ```bash

@@ -23,23 +23,14 @@ from .artifact_io import (
     artifact_descriptors_from_api_payload,
     file_artifact_path,
 )
-from ..config.runtime_config import load_runtime_config, runtime_config_value
+from ..config.runtime_config import load_runtime_config
 from ..builtin_models import (
     CRAFT_TEXT_DETECTION_MODEL_ID,
     MANGA_OCR_MODEL_ID,
-    MINDLOGIC_IMAGE_GEN_MODEL,
-    MINDLOGIC_INPAINT_MODEL_ID,
-    NANOBANANA_INPAINT_MODEL_ID,
-    OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
-    OPENAI_COMPATIBLE_DEFAULT_MODEL,
-    OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID,
-    VERTEX_TRANSLATION_MODEL_ID,
     register_craft_text_detection_model,
+    register_inpaint_model,
     register_manga_ocr_model,
-    register_mindlogic_inpaint_model,
-    register_nanobanana_inpaint_model,
-    register_openai_compatible_translation_model,
-    register_vertex_translation_model,
+    register_translation_model,
 )
 from ..contracts.artifacts import ArtifactDescriptor
 from ..contracts.document_ir import DocumentIR
@@ -55,10 +46,12 @@ from ..contracts.stages import (
 )
 from ..ipc.serde import document_from_data, document_to_data, patch_to_data, stage_report_to_data
 from ..credentials.policy import is_personal_saas, personal_provider
+from ..providers import BUILTIN_PROVIDERS
 from ..logging_utils import log_event, log_exception
 from ..models import ModelRegistry
 from ..orchestrator import PipelineOrchestrator
 from ..stages import AdapterBackedStage, Stage, run_mask_or_erase_planning
+from .provider_routing import inpaint_route, translation_route
 from .service_bridge import (
     ServiceEngineBridgeClient,
     ServiceEngineHTTPError,
@@ -674,7 +667,10 @@ class ModelJobManager:
             raise ModelJobError(
                 status_code=422,
                 code="invalid_personal_provider",
-                message="Personal key mode requires personal_provider to be one of: factchat, gemini",
+                message=(
+                    "Personal key mode requires personal_provider to be one of: "
+                    + ", ".join(BUILTIN_PROVIDERS.personal_saas_ids())
+                ),
             )
 
         service_session_key = _service_session_key_from_authorization(authorization)
@@ -927,10 +923,8 @@ def _build_builtin_registry() -> ModelRegistry:
     registry = ModelRegistry()
     register_craft_text_detection_model(registry)
     register_manga_ocr_model(registry)
-    register_nanobanana_inpaint_model(registry)
-    register_mindlogic_inpaint_model(registry)
-    register_openai_compatible_translation_model(registry)
-    register_vertex_translation_model(registry)
+    register_inpaint_model(registry)
+    register_translation_model(registry)
     return registry
 
 
@@ -960,14 +954,15 @@ def _build_operation_stages(
         ]
 
     if request.operation_kind == "translate":
+        route = translation_route(request.runtime_context, runtime_config=RUNTIME_CONFIG)
         return [
             AdapterBackedStage(
                 "translation",
                 stage_kind=StageKind.TRANSLATION,
                 registry=registry,
-                preferred_model_id=_translation_model_id_from_runtime(request.runtime_context),
+                preferred_model_id=route.model_id,
                 config={
-                    **_translation_provider_config_from_runtime(request.runtime_context),
+                    **route.config,
                     "source_language": "Japanese",
                     "target_language": "Korean",
                 },
@@ -975,6 +970,7 @@ def _build_operation_stages(
         ]
 
     if request.operation_kind == "inpaint":
+        route = inpaint_route(request.runtime_context, runtime_config=RUNTIME_CONFIG)
         input_artifact_ref = _resolve_primary_bitmap_artifact_ref(request.artifacts)
         common_detection_config = _common_detection_config(input_artifact_ref)
         return [
@@ -998,13 +994,13 @@ def _build_operation_stages(
                 "inpaint",
                 stage_kind=StageKind.INPAINT,
                 registry=registry,
-                preferred_model_id=_inpaint_model_id_from_runtime(request.runtime_context),
+                preferred_model_id=route.model_id,
                 config={
                     "input_artifact_ref": input_artifact_ref,
                     "target_layer_id": "layer_inpainting",
                     "output_mask_mode": "mask_artifact",
                     "output_mask_dilate_radius": 2,
-                    **_inpaint_provider_config_from_runtime(request.runtime_context),
+                    **route.config,
                 },
             ),
         ]
@@ -1056,128 +1052,6 @@ def _resolve_primary_bitmap_artifact_ref(artifacts: dict[str, ArtifactDescriptor
 # client may only choose the credential mode and a personal provider from a
 # fixed list; everything else comes from server config. Local (standalone)
 # runs are the user's own machine and keep the metadata overrides.
-
-FACTCHAT_GATEWAY_BASE_URL = "https://factchat-cloud.mindlogic.ai/v1/gateway"
-PERSONAL_TRANSLATION_DEFAULT_MODEL = "gemini-3.5-flash-lite"
-
-
-def _client_metadata(runtime_context: StageRuntimeContext, key: str) -> object | None:
-    if runtime_context.mode is ExecutionMode.SAAS:
-        return None
-    return runtime_context.metadata.get(key)
-
-
-def _translation_backend_from_runtime(runtime_context: StageRuntimeContext) -> object | None:
-    provider = personal_provider(runtime_context)
-    if provider == "gemini":
-        return "vertex"
-    if provider == "factchat":
-        return "openai_compatible"
-    return _client_metadata(runtime_context, "translation_backend") or runtime_config_value(
-        RUNTIME_CONFIG, "TOWA_TRANSLATION_BACKEND"
-    )
-
-
-def _translation_model_id_from_runtime(runtime_context: StageRuntimeContext) -> str:
-    if _translation_backend_from_runtime(runtime_context) == "vertex":
-        return VERTEX_TRANSLATION_MODEL_ID
-    return OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID
-
-
-def _inpaint_model_id_from_runtime(runtime_context: StageRuntimeContext) -> str:
-    provider = _inpaint_provider_from_runtime(runtime_context)
-    if provider == "mindlogic":
-        return MINDLOGIC_INPAINT_MODEL_ID
-    return NANOBANANA_INPAINT_MODEL_ID
-
-
-def _inpaint_provider_config_from_runtime(
-    runtime_context: StageRuntimeContext,
-) -> dict[str, object]:
-    provider = _inpaint_provider_from_runtime(runtime_context)
-    if provider == "mindlogic":
-        model_name = None if is_personal_saas(runtime_context) else (
-            _client_metadata(runtime_context, "inpaint_model_name")
-            or runtime_config_value(RUNTIME_CONFIG, "TOWA_INPAINT_MODEL_NAME")
-        )
-        return {"provider": "mindlogic", "model_name": str(model_name or MINDLOGIC_IMAGE_GEN_MODEL)}
-    return {"provider": "nanobanana"}
-
-
-def _inpaint_provider_from_runtime(runtime_context: StageRuntimeContext) -> str:
-    provider = personal_provider(runtime_context)
-    if provider == "gemini":
-        return "nanobanana"
-    if provider == "factchat":
-        return "mindlogic"
-    return str(
-        _client_metadata(runtime_context, "inpaint_provider")
-        or runtime_config_value(
-            RUNTIME_CONFIG,
-            "TOWA_INPAINT_PROVIDER",
-            aliases=("inpaint_provider", "inpaint.provider"),
-        )
-        or "nanobanana"
-    )
-
-
-def _translation_provider_config_from_runtime(
-    runtime_context: StageRuntimeContext,
-) -> dict[str, object]:
-    backend = _translation_backend_from_runtime(runtime_context)
-    personal = is_personal_saas(runtime_context)
-
-    if personal:
-        model_name = str(
-            runtime_config_value(RUNTIME_CONFIG, "TOWA_PERSONAL_TRANSLATION_MODEL_NAME")
-            or PERSONAL_TRANSLATION_DEFAULT_MODEL
-        )
-        if backend == "vertex":
-            return {"provider": "translation_provider", "model_name": model_name, "gemini_vertexai": False}
-        # FactChat gateway; the key is the user's own (resolved per request) —
-        # never the platform api_key from runtime config.
-        return {"provider": "openai_compatible", "base_url": FACTCHAT_GATEWAY_BASE_URL, "model_name": model_name}
-
-    if backend == "vertex":
-        return {
-            "provider": "translation_provider",
-            "model_name": str(
-                _client_metadata(runtime_context, "translation_model_name")
-                or runtime_config_value(RUNTIME_CONFIG, "TOWA_TRANSLATION_MODEL_NAME")
-                or "gemini-3.1-flash-lite-preview"
-            ),
-        }
-
-    api_key = str(
-        _client_metadata(runtime_context, "openai_compatible_api_key")
-        or runtime_config_value(
-            RUNTIME_CONFIG,
-            "TOWA_OPENAI_COMPATIBLE_API_KEY",
-            aliases=("openai_compatible_api_key", "translation.openai_compatible_api_key"),
-        )
-        or ""
-    )
-    config: dict[str, object] = {
-        "base_url": str(
-            _client_metadata(runtime_context, "openai_compatible_base_url")
-            or runtime_config_value(RUNTIME_CONFIG, "TOWA_OPENAI_COMPATIBLE_BASE_URL")
-            or OPENAI_COMPATIBLE_DEFAULT_BASE_URL
-        ),
-        "model_name": str(
-            _client_metadata(runtime_context, "translation_model_name")
-            or runtime_config_value(RUNTIME_CONFIG, "TOWA_TRANSLATION_MODEL_NAME")
-            or OPENAI_COMPATIBLE_DEFAULT_MODEL
-        ),
-    }
-    if api_key:
-        config["api_key"] = api_key
-    if runtime_context.mode is not ExecutionMode.SAAS and "openai_compatible" in runtime_context.session_provider_secrets:
-        # Local runs may still pass a per-request key through the resolver.
-        config["provider"] = "openai_compatible"
-    else:
-        config["skip_provider_resolution"] = True
-    return config
-
 
 def _job_status_from_stage_status(status: StageStatus) -> ModelJobStatus:
     if status is StageStatus.SUCCEEDED:

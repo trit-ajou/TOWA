@@ -4,13 +4,12 @@ After=network.target
 
 [Service]
 Type=simple
-User=nangtural02
-WorkingDirectory=/home/nangtural02/TOWA/ui_engine/towa-app
-ExecStart=/home/nangtural02/.nvm/versions/node/v20.20.2/bin/npm run dev
+User=@USER@
+WorkingDirectory=@APP@
+ExecStart=@BIN@/npm run dev
 Restart=always
 RestartSec=5
-Environment=PATH=/home/nangtural02/.nvm/versions/node/v20.20.2/bin:/usr/bin:/bin
-Environment=HOME=/home/nangtural02
+Environment=PATH=@BIN@:/usr/bin:/bin
 
 [Install]
 WantedBy=multi-user.target

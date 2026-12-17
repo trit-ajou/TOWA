@@ -15,7 +15,7 @@
 `model_engine` 문서는 `docs/` 아래에 모은다.
 
 - `SPEC.md`: 제품/엔진 간 역할과 장기 아키텍처
-- `../docs/http-contract.md`: 현재 구현 기준 canonical HTTP contract
+- `../../docs/contracts/http-contract.md`: 현재 구현 기준 canonical HTTP contract
 - `README.md`(이 문서): `model_engine` 내부 구현 명세
 - `TROUBLESHOOTING.md`: OCR/번역 실행 중 관측한 문제와 튜닝 기록
 - `SESSION_AND_CREDENTIAL_IMPLEMENTATION.md`: cloud/standalone 기준 세션, usage, provider credential 책임과 구현 포인트
@@ -342,9 +342,9 @@ custom stage는 입력 포트를 조정할 수 있다.
   "stage_config": {},
   "credential_bindings": {
     "primary_provider": {
-      "provider": "nanobanana",
+      "provider": "gemini",
       "credential_source": "platform_managed",
-      "credential_id": "platform/nanobanana/default",
+      "credential_id": "platform/gemini/default",
       "credential_version": "2026-03-27",
       "billing_mode": "platform_credit"
     }
@@ -525,9 +525,9 @@ artifact lifecycle 규칙:
     "latency_ms": 1200
   },
   "provider": {
-    "name": "nanobanana",
+    "name": "gemini",
     "credential_source": "platform_managed",
-    "credential_id": "platform/nanobanana/default",
+    "credential_id": "platform/gemini/default",
     "credential_version": "2026-03-27",
     "billing_mode": "platform_credit"
   },
@@ -697,7 +697,7 @@ override:
 ```json
 {
   "providers": {
-    "nanobanana": {
+    "gemini": {
       "api_key": "secret",
       "updated_at": "2026-03-27T00:00:00Z"
     }
@@ -713,8 +713,8 @@ platform key는 `model_engine` 배포 환경의 secret store 또는 env에서만
 
 예:
 
-- `TOWA_PLATFORM_PROVIDER_NANOBANANA_API_KEY`
-- `TOWA_PLATFORM_PROVIDER_OPENAI_API_KEY`
+- `TOWA_PLATFORM_PROVIDER_<PROVIDER ID>_API_KEY` (예: `TOWA_PLATFORM_PROVIDER_GEMINI_API_KEY`, `TOWA_PLATFORM_PROVIDER_FACTCHAT_API_KEY`)
+- provider id 목록과 key 종류는 provider 레지스트리(`model_engine/providers/builtin.py`)가 정한다
 
 규칙:
 
@@ -741,9 +741,9 @@ orchestrator는 stage 실행 전에 raw secret을 바로 stage JSON에 싣지 �
 
 ```json
 {
-  "provider": "nanobanana",
+  "provider": "gemini",
   "credential_source": "platform_managed",
-  "credential_id": "platform/nanobanana/default",
+  "credential_id": "platform/gemini/default",
   "credential_version": "2026-03-27",
   "billing_mode": "platform_credit"
 }
@@ -776,9 +776,9 @@ v1 규칙:
 
 subprocess env 예시:
 
-- `TOWA_STAGE_PROVIDER_NAME=nanobanana`
+- `TOWA_STAGE_PROVIDER_NAME=gemini`
 - `TOWA_STAGE_CREDENTIAL_SOURCE=platform_managed`
-- `TOWA_STAGE_CREDENTIAL_ID=platform/nanobanana/default`
+- `TOWA_STAGE_CREDENTIAL_ID=platform/gemini/default`
 - `TOWA_STAGE_CREDENTIAL_VERSION=2026-03-27`
 - `TOWA_STAGE_SECRET_API_KEY=<raw secret>`
 
@@ -1150,13 +1150,7 @@ SaaS와 local의 차이는 인증/정산 레이어에만 있다.
 - CPU/GPU/torch/CUDA 조합이 다른 모델은 별도 runtime image로 분리한다.
 - custom model 기본 통합 방식은 "같은 이미지에 계속 의존성을 추가"가 아니라 "맞는 runtime family에 배치"다.
 
-현재 pipeline sample translation backend:
-
-- `openai_compatible`
-  - 기본 방식
-  - LM Studio, Ollama OpenAI-compatible endpoint, custom proxy를 대상으로 한다.
-- `vertex`
-  - Vertex Gemini 번역 adapter를 명시 선택할 때 사용한다.
+번역 샘플은 [프로바이더 레지스트리](../../docs/architecture/ai-provider-registry.md)의 `text_chat` 지원 목록에서 선택한다.
 
 ## 18. Built-in Text Detection
 
@@ -1296,11 +1290,10 @@ v1에서는 planner를 규칙 기반으로 시작한다.
 - 원본 페이지 bitmap과는 병합하지 않는다.
 - 문서에는 `replace_source_ref` 또는 `add_layer`로 새 인페인팅 레이어 결과만 반영한다.
 
-현재 built-in adapter는 Vertex AI 경유 호출을 기준으로 한다.
+built-in adapter는 `builtin.inpaint` 하나이고, 이미지 편집 호출은 `stage_config.provider`로 고른 provider가 맡는다.
 
-- provider name: `nanobanana`
-- runtime library: `google-genai`
-- authentication: Vertex AI express mode API key 또는 동일 형식의 provider key를 credential binding으로 주입
+- provider: `gemini`, `factchat`, `openai`, `codex_cli` (provider 레지스트리의 `image_edit` capability)
+- authentication: provider id로 해석한 credential binding. `codex_cli`는 이 컴퓨터의 Codex 로그인(`worker_identity`)이며 local 전용
 - raw key는 코드, patch, artifact, stage_report에 남기지 않는다
 
 ### 19.6 Inpainting Layer 전용 적용 규칙
@@ -1360,22 +1353,21 @@ v1에서는 planner를 규칙 기반으로 시작한다.
 
 ## 20. Built-in Translation Strategy
 
-현재 built-in `translation` adapter는 두 경로를 지원한다.
+`builtin.translation`은 레지스트리의 채팅 함수를 호출한다. 대사 순서와 응답 검증은 [페이지 번역 계약](TRANSLATE_REST_CONTRACT.md)을 따른다.
+
+- 로컬 번역 서버는 [호환 API 설정](../../docs/architecture/ai-provider-registry.md#페이지-번역)을 참고한다.
 
 - 기본 로컬/개발 경로: OpenAI-compatible `/v1/chat/completions`
   - 기본 base URL: `http://127.0.0.1:1234/v1`
   - Docker Compose 기본 base URL: `http://host.docker.internal:1234/v1`
   - 주 사용 대상: LM Studio, Ollama OpenAI-compatible endpoint, custom proxy
-  - provider name: `openai_compatible` (API key가 필요한 proxy일 때만 사용)
-  - Mindlogic API Gateway도 같은 경로로 사용한다:
-    - base URL: `https://factchat-cloud.mindlogic.ai/v1/gateway`
-    - model: `gemini-3.1-flash-lite-preview`
-    - API key: `TOWA_OPENAI_COMPATIBLE_API_KEY`
+  - provider: `openai_compatible` (API key는 선택)
+  - `factchat` provider도 같은 adapter를 쓴다. 게이트웨이 주소(`https://factchat-cloud.mindlogic.ai/v1/gateway`)는 레지스트리에 있다.
     - Cloudflare 차단을 피하기 위해 adapter는 `Accept: application/json`, `User-Agent: curl/8.7.1` 헤더를 보낸다.
-- Vertex 경로:
-  - provider name: `translation_provider`
+- Gemini 경로:
+  - provider: `gemini`
   - runtime library: `google-genai`
-  - authentication: Vertex AI express mode API key 또는 동일 형식의 provider key를 credential binding으로 주입
+  - authentication: Gemini Developer API key. Vertex는 `TOWA_GEMINI_USE_VERTEX=1`일 때만
 - raw key는 코드, patch, artifact, stage_report에 남기지 않는다
 
 입력 규칙:
@@ -1394,29 +1386,23 @@ v1에서는 planner를 규칙 기반으로 시작한다.
 
 - built-in `translation` 기본 샘플 경로는 OpenAI-compatible adapter를 사용한다.
 - OpenAI-compatible 기본 모델 이름은 `local-model`이다.
-- Vertex 경로의 기본 모델 이름은 `gemini-3.1-flash-lite-preview`다.
+- provider별 기본 모델 이름은 provider 레지스트리에 있다.
 - 응답은 JSON으로 강제하고, `block_id -> translated_text` 매핑으로 다시 병합한다.
-- `block_id`가 빠진 응답은 입력 순서 fallback을 허용하되 warning을 남긴다.
-- 일부 block이 비면 stage는 `partial`로 기록할 수 있다.
+- 식별자 누락, 중복, 빈 번역이 있으면 수정 사항을 적용하지 않는다.
 
 현재 보완된 점:
 
 - OCR 결과는 block별 호출이 아니라 page block 전체를 모아 한 번의 LLM 호출로 번역한다.
 - OpenAI-compatible backend는 LM Studio, Ollama OpenAI-compatible endpoint, custom proxy를 같은 contract로 받는다.
 - local runtime 값은 `env > .runtime/runtime_config.json > default` 우선순위로 해석한다.
-- Mindlogic API Gateway를 개발용 번역 backend로 쓸 때는 아래처럼 설정한다. 실제 key는 Git에 올리지 않는다.
+- FactChat(Mindlogic API Gateway)을 개발용 번역·인페인트 provider로 쓸 때는 아래처럼 설정한다. 실제 key는 Git에 올리지 않는다.
 
 ```json
 {
-  "TOWA_TRANSLATION_BACKEND": "openai_compatible",
-  "TOWA_TRANSLATION_MODEL_NAME": "gemini-3.1-flash-lite-preview",
-  "TOWA_OPENAI_COMPATIBLE_BASE_URL": "https://factchat-cloud.mindlogic.ai/v1/gateway",
-  "TOWA_OPENAI_COMPATIBLE_API_KEY": "YOUR_MINDLOGIC_API_KEY",
-  "TOWA_INPAINT_PROVIDER": "mindlogic",
-  "TOWA_MINDLOGIC_API_KEY": "YOUR_MINDLOGIC_API_KEY",
-  "inpaint": {
-    "provider": "mindlogic",
-    "mindlogic_api_key": "YOUR_MINDLOGIC_API_KEY"
+  "TOWA_TRANSLATION_PROVIDER": "factchat",
+  "TOWA_INPAINT_PROVIDER": "factchat",
+  "providers": {
+    "factchat": {"api_key": "YOUR_FACTCHAT_API_KEY"}
   }
 }
 ```
@@ -1427,8 +1413,6 @@ v1에서는 planner를 규칙 기반으로 시작한다.
 
 - provider별 strict structured output 강제 강화
 - fenced code block, prefix/suffix 설명문 등을 복구하는 JSON repair path 추가
-- `block_id` 누락 시 positional fallback 의존도 축소 또는 제거
-- OCR `needs_review`/warning 정보를 번역 prompt에 전달하는 경로 추가
 - block 수가 많은 페이지용 chunking 정책
 - timeout, `429`, `5xx`, local warm-up 지연에 대한 retry/backoff
 - glossary / term map / 이름 고정 번역 규칙

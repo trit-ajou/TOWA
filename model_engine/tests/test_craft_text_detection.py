@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import sys
+from threading import Barrier, Lock
+import time
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from model_engine.builtin_models import craft_text_detection as craft
 from model_engine.builtin_models.craft_text_detection import (
     CRAFT_TEXT_DETECTION_MODEL_ID,
     register_craft_text_detection_model,
@@ -24,6 +29,88 @@ from model_engine.contracts.stages import (
 )
 from model_engine.models import ModelRegistry
 from model_engine.stages import AdapterBackedStage
+
+
+class CraftReuseTests(unittest.TestCase):
+    def setUp(self):
+        self.package = Mock()
+        modules = patch.dict(sys.modules, {"craft_text_detector": self.package})
+        modules.start()
+        self.addCleanup(modules.stop)
+        craft._craft_detector.cache_clear()
+        self.addCleanup(craft._craft_detector.cache_clear)
+
+    def test_shared_original_is_detected_once_across_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = _stage_request(root, _write_sample_image(root / "a.png"))
+            second = _stage_request(root, _write_sample_image(root / "b.png"))
+            second.pipeline_id = "other"
+            second.stage_run_id = "other:text_detection:1"
+            with patch.object(craft, "_detect_with_craft", side_effect=_fake_detect_text) as detect:
+                with ThreadPoolExecutor(2) as pool:
+                    results = list(pool.map(run_craft_text_detection, (first, second)))
+                self.assertEqual(detect.call_count, 1)
+                self.assertEqual(sorted(r.stage_report.metrics["detection_cache_hit"] for r in results), [False, True])
+                self.assertNotEqual(*(next(iter(r.artifacts.values())).uri for r in results))
+                second.stage_config["text_threshold"] = 0.8
+                run_craft_text_detection(second)
+                Image.new("RGB", (32, 24), "black").save(root / "b.png")
+                run_craft_text_detection(second)
+                second.runtime_context.requested_by = "other"
+                run_craft_text_detection(second)
+                self.assertEqual(detect.call_count, 4)
+
+    def test_detection_and_cleanup_share_weights(self):
+        self.package.Craft.return_value.detect_text = _empty_detection
+        with tempfile.TemporaryDirectory() as tmp:
+            page = _write_sample_image(Path(tmp) / "page.png")
+            response = run_craft_text_detection(_stage_request(Path(tmp), page))
+            self.assertEqual(response.status, StageStatus.SUCCEEDED)
+            self.assertEqual(craft.detect_text_polygons(Image.new("RGB", (32, 24))), [])
+        self.package.Craft.assert_called_once_with(output_dir=None, cuda=False)
+
+    def test_device_specific_weights_and_request_specific_inputs(self):
+        self.package.Craft.return_value.detect_text = _empty_detection
+        craft._detect_with_craft("a", {})
+        craft._detect_with_craft("b", {"cuda": True})
+        result = craft._detect_with_craft("c", {"text_threshold": 0.8})
+        self.assertEqual((result["image"], result["threshold"]), ("c", 0.8))
+        self.assertEqual([c.kwargs["cuda"] for c in self.package.Craft.call_args_list], [False, True])
+
+    def test_failed_load_can_be_retried(self):
+        detector = Mock(detect_text=_empty_detection)
+        self.package.Craft.side_effect = [RuntimeError("weights unavailable"), detector]
+        with self.assertRaisesRegex(RuntimeError, "weights unavailable"):
+            craft._detect_with_craft("a", {})
+        craft._detect_with_craft("b", {})
+        craft._detect_with_craft("c", {})
+        self.assertEqual(self.package.Craft.call_count, 2)
+
+    def test_concurrent_calls_do_not_overlap_on_shared_detector(self):
+        start = Barrier(2)
+        busy = Lock()
+
+        def detect(image):
+            self.assertTrue(busy.acquire(blocking=False))
+            try:
+                time.sleep(0.03)
+                return {"image": image}
+            finally:
+                busy.release()
+
+        def run(page):
+            start.wait(timeout=5)
+            return craft._detect_with_craft(page, {})["image"]
+
+        self.package.Craft.return_value.detect_text = detect
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(run, ["a", "b"])), ["a", "b"])
+        self.package.Craft.assert_called_once()
+
+
+def _empty_detection(image, text_threshold=0.7):
+    return {"boxes": [], "image": image, "threshold": text_threshold}
 
 
 class CraftTextDetectionTests(unittest.TestCase):

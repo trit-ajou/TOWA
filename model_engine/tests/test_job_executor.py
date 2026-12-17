@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import importlib
 from datetime import datetime, timezone
 from io import BytesIO
@@ -36,6 +37,9 @@ from model_engine.contracts.stages import (
     StageRuntimeContext,
     StageStatus,
 )
+from dataclasses import replace
+
+from model_engine.providers import BUILTIN_PROVIDERS, ImageEditRequest, ImageEditSupport, ProviderRegistry
 from model_engine.stages.base import Stage
 
 
@@ -108,7 +112,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
                 "model_engine.builtin_models.manga_ocr._recognize_with_manga_ocr",
                 side_effect=AssertionError("translate must not run OCR"),
             ), patch(
-                "model_engine.builtin_models.openai_compatible_translation._translate_blocks_with_openai_compatible",
+                "model_engine.providers.text_chat._post_chat_completions",
                 side_effect=_fake_translate_blocks,
             ):
                 result = executor.execute(request)
@@ -132,7 +136,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
                 text_block_patches[0].payload["text_blocks"][0]["source_lang_text"],
             )
             self.assertEqual(
-                "openai_compatible_translation",
+                "openai_compatible",
                 result.document.stage_meta["translation"]["engine"],
             )
 
@@ -143,7 +147,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
             executor = OrchestratedJobExecutor()
 
             with patch(
-                "model_engine.builtin_models.openai_compatible_translation._translate_blocks_with_openai_compatible",
+                "model_engine.providers.text_chat._post_chat_completions",
                 side_effect=AssertionError("translate provider must not run without source text"),
             ):
                 result = executor.execute(request)
@@ -156,15 +160,15 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
     def test_inpaint_job_detects_mask_then_returns_masked_inpaint_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             request = _job_request(Path(tmpdir), operation_kind="inpaint")
-            request.runtime_context.metadata["inpaint_provider"] = "nanobanana"
+            request.runtime_context.metadata["inpaint_provider"] = "gemini"
             executor = OrchestratedJobExecutor()
 
             with patch(
                 "model_engine.builtin_models.craft_text_detection._detect_with_craft",
                 side_effect=_fake_detect_text,
             ), patch(
-                "model_engine.builtin_models.nanobanana_inpaint._generate_with_nanobanana_vertex",
-                side_effect=_fake_generate_green_page,
+                "model_engine.builtin_models.inpaint.BUILTIN_PROVIDERS",
+                _providers_with_fake_gemini_edit(),
             ):
                 result = executor.execute(request)
 
@@ -178,14 +182,13 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
                 result.stage_reports[-1].metrics["composite_mask_mode"],
             )
             self.assertEqual(2, result.stage_reports[-1].metrics["output_mask_dilate_radius"])
+            # The fake CRAFT finds the same box again on the provider's page, so it counts as leftover text.
             self.assertEqual(
-                "opencv_inpaint" if _opencv_available() else "unavailable",
+                "residual_only" if _opencv_available() else "unavailable",
                 result.stage_reports[-1].metrics["local_text_cleanup"],
             )
-            self.assertGreater(
-                result.stage_reports[-1].metrics["cleanup_mask_pixel_count"],
-                0,
-            )
+            self.assertEqual(1, result.stage_reports[-1].metrics["residual_region_count"])
+            self.assertGreater(result.stage_reports[-1].metrics["residual_mask_pixel_count"], 0)
             bitmap_artifact = next(
                 descriptor
                 for descriptor in result.artifacts.values()
@@ -313,22 +316,18 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
         original_config = jobs_module.RUNTIME_CONFIG
         try:
             jobs_module.RUNTIME_CONFIG = {
-                "TOWA_INPAINT_PROVIDER": "mindlogic",
+                "TOWA_INPAINT_PROVIDER": "factchat",
                 "TOWA_INPAINT_MODEL_NAME": "runtime-model",
             }
-            runtime_context = StageRuntimeContext(
-                mode=ExecutionMode.SAAS,
-                workspace_uri="file:///tmp/towa/saas",
-            )
+            with tempfile.TemporaryDirectory() as tmpdir:
+                request = _job_request(Path(tmpdir), operation_kind="inpaint")
+                request.runtime_context.mode = ExecutionMode.SAAS
+                stages = jobs_module._build_operation_stages(request, registry=jobs_module._build_builtin_registry())
 
-            self.assertEqual(
-                "builtin.mindlogic.inpaint",
-                jobs_module._inpaint_model_id_from_runtime(runtime_context),
-            )
-            self.assertEqual(
-                {"provider": "mindlogic", "model_name": "runtime-model"},
-                jobs_module._inpaint_provider_config_from_runtime(runtime_context),
-            )
+            inpaint_stage = stages[-1]
+            self.assertEqual("inpaint", inpaint_stage.stage_name)
+            self.assertEqual("factchat", inpaint_stage.stage_config()["provider"])
+            self.assertEqual("runtime-model", inpaint_stage.stage_config()["model_name"])
         finally:
             jobs_module.RUNTIME_CONFIG = original_config
 
@@ -390,8 +389,8 @@ def _job_request(workspace_dir: Path, *, operation_kind: str) -> JobExecutionReq
             workspace_uri=workspace_dir.resolve().as_uri(),
             requested_by="test_job_executor",
             session_provider_secrets={
-                "translation_provider": "test-translation-key",
-                "nanobanana": "test-nanobanana-key",
+                "openai_compatible": "test-translation-key",
+                "gemini": "test-gemini-key",
             },
         ),
     )
@@ -433,23 +432,20 @@ def _detected_text_block() -> TextBlock:
     )
 
 
-def _fake_translate_blocks(blocks, config: dict[str, object], api_key: str) -> list[dict[str, str]]:
-    _ = config
-    _ = api_key
-    return [{"block_id": block.block_id, "translated_text": "세로쓰기 텍스트"} for block in blocks]
+def _fake_translate_blocks(*, body, **kwargs):
+    blocks = json.loads(body["messages"][1]["content"])["blocks"]
+    entries = [{"block_id": b["block_id"], "translated_text": "세로쓰기 텍스트"} for b in blocks]
+    return {"choices":[{"message":{"content":json.dumps({"translations":entries})}}]}
 
 
-def _fake_generate_green_page(
-    reference_images: list[tuple[bytes, str]],
-    prompt: str,
-    model_name: str,
-    api_key: str,
-) -> bytes:
-    _ = prompt
-    _ = model_name
-    _ = api_key
-    source_image_bytes, _source_mime_type = reference_images[0]
-    source_image = Image.open(BytesIO(source_image_bytes)).convert("RGBA")
+def _providers_with_fake_gemini_edit() -> ProviderRegistry:
+    gemini = BUILTIN_PROVIDERS.get("gemini")
+    fake = replace(gemini, image_edit=ImageEditSupport(edit=_fake_generate_green_page, default_model="fake-model"))
+    return ProviderRegistry([fake])
+
+
+def _fake_generate_green_page(request: ImageEditRequest, *, api_key: str | None) -> bytes:
+    source_image = Image.open(BytesIO(request.image_png)).convert("RGBA")
     edited = Image.new("RGBA", source_image.size, color=(0, 255, 0, 255))
     buffer = BytesIO()
     edited.save(buffer, format="PNG")

@@ -5,13 +5,13 @@
 중요:
 
 - 이 문서는 **현재 구현 기준 guide**다.
-- 추상 경계와 canonical responsibility는 여전히 [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md), [http-contract.md](http-contract.md)를 따른다.
+- 추상 경계와 canonical responsibility는 여전히 [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md), [http-contract.md](../contracts/http-contract.md)를 따른다.
 - 즉 이 문서는 abstract boundary를 대체하지 않는다.
 - 대신 UI 팀과 model 팀이 **지금 바로 맞춰야 하는 실제 payload, migration path, 주의사항**을 정리한다.
 
 관련 문서:
 
-- [http-contract.md](http-contract.md)
+- [http-contract.md](../contracts/http-contract.md)
 - [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)
 - [boundary-open-questions.md](boundary-open-questions.md)
 - [service-engine-boundary.md](service-engine-boundary.md)

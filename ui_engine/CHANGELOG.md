@@ -4,6 +4,13 @@
 
 ---
 
+## 2026-12-16
+
+### 21:41 — 개인 키를 provider id 하나로 전송
+- 배경: model_engine이 AI provider를 벤더 단위 레지스트리(`gemini`, `factchat`, `openai`, `openai_compatible`, `codex_cli`)로 관리하게 되어, 키도 provider id 하나에 묶인다. 이전에는 같은 키를 stage별 이름 두 개(`openai_compatible`·`mindlogic`, `translation_provider`·`nanobanana`)로 중복 전송했다
+- `src/ai/ai-credentials.ts`: `session_provider_secrets`를 `{ [personal_provider]: key }` 하나로 보냄. stage별 이름 매핑(`PROVIDER_SECRET_IDS`) 제거
+- 검증: UI vitest 60 통과. `vue-tsc`는 로컬에 `@bitmappery`·`vuex` 타입이 없어 기존 오류만 출력(변경 파일 오류 없음)
+
 ## 2026-09-28
 
 ### 16:15 — AI 사용 방식 선택: 클라우드(서비스 키) / 개인 키(FactChat·Gemini)
@@ -211,7 +218,7 @@
 - `docker-compose.yml` ui-engine: `VITE_UI_BACKEND_MODE` 추가, per-domain 변수는 빈 default로 passthrough만
 - `.env.deploy` 부활 (root, tracked): `VITE_UI_BACKEND_MODE=real`로 production default 명시. `deploy.sh` fallback 다시 동작
 - `scripts/set-backend-mode.sh real|emulated`: root `.env`/`.env.local`/`.env.deploy`/`towa-app/.env` 일괄 갱신
-- `DEPLOY.md`, `towa-app/src/backend/README.md`, `towa-app/.env.example`, `smoke/rest/README.md` 갱신
+- `docs/deployment/DEPLOY.md`, `towa-app/src/backend/README.md`, `towa-app/.env.example`, `smoke/rest/README.md` 갱신
 - `deploy.sh`: 같은 SHA에서 build 후 service down이면 `.deploy-stuck-at-sha` marker 남기고 다음 cron부터 rebuild skip — silent 5분 rebuild loop 방지. SHA 진행되면 marker 자동 해제. 실패 서비스 로그를 자동 dump
 - `set-backend-mode.sh real` 실행 시 per-domain `=emulated` 잔존 line이 있으면 warning + 위치 출력 (자동 수정은 안 함; throw 의도는 유지)
 - `parseBackendMode`/`resolveDomainMode`를 pure function으로 export, `backend-mode.spec.ts` 15 케이스 추가 (master×per-domain 8 조합 + invalid 케이스)
@@ -306,16 +313,16 @@
   3차) lock 파일 자체를 컨테이너에 안 가져가게 변경 → 빌드 시점 platform에 맞춘 fresh resolution → 모든 native binary 자동 설치. 해결.
 - `towa-app/Dockerfile`: `COPY towa-app/package.json ./` + `RUN npm install --legacy-peer-deps`. lock 미포함, --legacy-peer-deps는 프로젝트 npm convention
 - `towa-app/package-lock.json`: alpine x64 환경 기준으로 재생성 (호스트 dev 재현성 위해 유지)
-- `DEPLOY.md`: cron 등록 절차 명확화 (절대경로 사용 필수, `crontab -l`/log tail 확인법 추가)
+- `docs/deployment/DEPLOY.md`: cron 등록 절차 명확화 (절대경로 사용 필수, `crontab -l`/log tail 확인법 추가)
 - 검증: 서버에서 `bash deploy.sh` 결과 ui-engine `Up`, `https://towa.live` 정상 접속
 
 ## 2026-05-06
 
 ### 17:55 — Cloudflare tunnel 기반 서버 배포 구성
 - 배포 모델 확정: 서버는 main 브랜치만 따라가는 인스턴스. cron 5분 폴링으로 자동 pull + rebuild
-- `deploy.sh` (monorepo 루트): `.env` 부트스트랩(없으면 `.env.deploy`에서 복사) + origin/main 변경 시 git pull + `docker compose up -d --build`. 1회 세팅도 같은 스크립트로 처리
+- `deploy.sh`: `.env` 부트스트랩(없으면 `.env.deploy`에서 복사) + origin/main 변경 시 git pull + `docker compose up -d --build`. 1회 세팅도 같은 스크립트로 처리
 - `.env.deploy` (monorepo 루트, commit됨): cloud-mode 운영 프리셋. clone 후 별도 편집 불필요
-- `DEPLOY.md` (monorepo 루트): 서버 세팅(`git clone` + `deploy.sh` 한 번) + cloudflared ingress + 운영 가이드
+- `docs/deployment/DEPLOY.md`: 서버 세팅(`git clone` + `deploy.sh` 한 번) + cloudflared ingress + 운영 가이드
 - `vite.config.ts`: `VITE_PUBLIC_HOST` 환경변수 있을 때만 cloudflare 모드(allowedHosts + wss HMR clientPort 443) 적용. 없으면 로컬 모드 (기존 동작 유지)
 - `.env.example`, `docker-compose.yml`: `VITE_PUBLIC_HOST` 슬롯 추가
 - 단일 도메인 분기 구조: `towa.live` → 5173, `api.towa.live` → 8000, `model.towa.live` → 8100. 모두 호스트 cloudflared가 ingress 처리

@@ -21,11 +21,13 @@ TOWA는 이 간극을 메운다: **AI가 초벌 번역과 배경 복원을 자�
 - 2차: 영어 → 한국어
 - 추후 확장 가능
 
-엔진 간 HTTP 규약: [docs/http-contract.md](docs/http-contract.md)
+엔진 간 HTTP 규약: [docs/contracts/http-contract.md](docs/contracts/http-contract.md)
 
 ---
 
 ## 2. 시스템 아키텍처
+
+[인페인트 평가](model_engine/evaluation/README.md) · [개발 규칙](docs/development/GIT_RULES.md) · [배포](docs/deployment/DEPLOY.md) · [중간 보고서](docs/development/MID_REPORT.md)
 
 ### 2.1 3개 엔진 구조
 

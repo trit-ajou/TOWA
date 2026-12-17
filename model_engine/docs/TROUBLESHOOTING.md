@@ -280,8 +280,6 @@ max_source_regions_per_block
 
 - provider별 strict structured output 강제 강화
 - fenced code block, prefix/suffix 설명문 등을 허용하는 JSON repair path 추가
-- `block_id` 누락 시 positional fallback 의존도 축소 또는 제거
-- OCR `needs_review`, `ocr_warnings`를 번역 prompt에 반영해 과도한 자연화 억제
 - block 수가 많은 페이지용 chunking 정책 추가
 - timeout, `429`, `5xx`, local warm-up 지연에 대한 retry/backoff 추가
 - glossary / term map / 이름 고정 번역 규칙 추가

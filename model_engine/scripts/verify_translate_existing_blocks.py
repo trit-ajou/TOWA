@@ -23,7 +23,6 @@ except ImportError as exc:  # pragma: no cover - local environment helper
 
 from model_engine.api.app import create_app
 from model_engine.api.jobs import ModelJobManager, OrchestratedJobExecutor
-from model_engine.contracts.document_ir import TextBlock
 
 
 def main() -> int:
@@ -59,7 +58,7 @@ def main() -> int:
         "model_engine.builtin_models.manga_ocr._recognize_with_manga_ocr",
         side_effect=AssertionError("translate unexpectedly ran OCR"),
     ), patch(
-        "model_engine.builtin_models.openai_compatible_translation._translate_blocks_with_openai_compatible",
+        "model_engine.providers.text_chat._post_chat_completions",
         side_effect=_fake_translate_blocks,
     ):
         if args.transport == "multipart":
@@ -135,24 +134,11 @@ def _wait_for_terminal_job(
     raise AssertionError(f"Timed out waiting for job {job_id}")
 
 
-def _fake_translate_blocks(
-    blocks: list[TextBlock],
-    config: dict[str, object],
-    api_key: str | None,
-) -> list[dict[str, str]]:
-    _ = config
-    _ = api_key
-    translations = {
-        "block_0001": "안녕하세요",
-        "block_0002": "세로쓰기 텍스트",
-    }
-    return [
-        {
-            "block_id": block.block_id,
-            "translated_text": translations.get(block.block_id, f"번역:{block.source_lang_text}"),
-        }
-        for block in blocks
-    ]
+def _fake_translate_blocks(*, body, **kwargs):
+    blocks = json.loads(body["messages"][1]["content"])["blocks"]
+    translations = {"block_0001": "안녕하세요", "block_0002": "세로쓰기 텍스트"}
+    entries = [{"block_id": b["block_id"], "translated_text": translations[b["block_id"]]} for b in blocks]
+    return {"choices":[{"message":{"content":json.dumps({"translations":entries})}}]}
 
 
 def _ui_translate_payload() -> dict[str, Any]:
@@ -204,7 +190,7 @@ def _ui_translate_payload() -> dict[str, Any]:
             "target_regions": [],
             "selected_layer_ids": [],
             "metadata": {
-                "translation_backend": "openai_compatible",
+                "translation_provider": "openai_compatible",
                 "openai_compatible_base_url": "http://127.0.0.1:1234/v1",
                 "translation_model_name": "verify-fake-translator",
             },

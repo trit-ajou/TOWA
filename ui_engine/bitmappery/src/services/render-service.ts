@@ -95,7 +95,9 @@ export const renderEffectsForLayer = async ( layer: Layer, useCaching = true ): 
             // layer.text는 그대로 유지 (정책: text.value = 번역문 슬롯).
             const effectiveText = layer.text.value ? layer.text : { ...layer.text, value: effectiveValue };
             let textBitmap;
-            if ( cached?.textBitmap && isTextEqual( effectiveText, cached.text )) {
+            if ( cached?.textBitmap && isTextEqual( effectiveText, cached.text ) &&
+                 ( meta?.boxMode !== "fixed" || ( cached.textBitmap.width === Math.round( width ) &&
+                   cached.textBitmap.height === Math.round( height )))) {
                 //console.info( "reading rendered text from cache" );
                 textBitmap = cached.textBitmap;
             } else {
@@ -255,7 +257,7 @@ const renderText = async ( layer: Layer ): Promise<{ bitmap: HTMLCanvasElement; 
     const { cvs, ctx } = createCanvas();
     const meta = layer.meta as Record<string, unknown> | undefined;
     const box = meta?.boxMode === "fixed"
-        ? { width: layer.width, height: layer.height }
+        ? { width: layer.width, height: layer.height, fitDialogue: !!meta.blockId && !!meta.original }
         : undefined;
     renderMultiLineText( ctx, text, box );
 

@@ -18,7 +18,7 @@ class DefaultCredentialResolverTests(unittest.TestCase):
                 json.dumps(
                     {
                         "providers": {
-                            "nanobanana": {
+                            "gemini": {
                                 "api_key": "local-secret",
                                 "updated_at": "2026-03-27T00:00:00Z",
                             }
@@ -35,11 +35,11 @@ class DefaultCredentialResolverTests(unittest.TestCase):
             bindings, resolved = resolver.resolve_for_stage(
                 stage_name="inpaint",
                 runtime_context=runtime_context,
-                stage_config={},
+                stage_config={"provider": "gemini"},
             )
 
             binding = bindings["primary_provider"]
-            self.assertEqual("nanobanana", binding.provider)
+            self.assertEqual("gemini", binding.provider)
             self.assertEqual(CredentialSource.USER_PERSONAL_PERSISTED, binding.credential_source)
             self.assertEqual(BillingMode.USER_DIRECT, binding.billing_mode)
             self.assertEqual("local-secret", resolved["primary_provider"].secret("api_key"))
@@ -47,9 +47,10 @@ class DefaultCredentialResolverTests(unittest.TestCase):
     def test_resolves_platform_credential_for_saas(self) -> None:
         resolver = DefaultCredentialResolver(
             environ={
-                "TOWA_PLATFORM_PROVIDER_NANOBANANA_API_KEY": "platform-secret",
-                "TOWA_PLATFORM_PROVIDER_NANOBANANA_CREDENTIAL_VERSION": "2026-03-27",
-            }
+                "TOWA_PLATFORM_PROVIDER_GEMINI_API_KEY": "platform-secret",
+                "TOWA_PLATFORM_PROVIDER_GEMINI_CREDENTIAL_VERSION": "2026-03-27",
+            },
+            runtime_config={},
         )
         runtime_context = StageRuntimeContext(
             mode=ExecutionMode.SAAS,
@@ -59,7 +60,7 @@ class DefaultCredentialResolverTests(unittest.TestCase):
         bindings, resolved = resolver.resolve_for_stage(
             stage_name="inpaint",
             runtime_context=runtime_context,
-            stage_config={},
+            stage_config={"provider": "gemini"},
         )
 
         binding = bindings["primary_provider"]
@@ -71,11 +72,9 @@ class DefaultCredentialResolverTests(unittest.TestCase):
         resolver = DefaultCredentialResolver(
             environ={},
             runtime_config={
-                "inpaint": {
-                    "mindlogic_api_key": "runtime-secret",
-                },
                 "providers": {
-                    "mindlogic": {
+                    "factchat": {
+                        "api_key": "runtime-secret",
                         "credential_version": "runtime-version",
                     }
                 },
@@ -89,11 +88,11 @@ class DefaultCredentialResolverTests(unittest.TestCase):
         bindings, resolved = resolver.resolve_for_stage(
             stage_name="inpaint",
             runtime_context=runtime_context,
-            stage_config={"provider": "mindlogic"},
+            stage_config={"provider": "factchat"},
         )
 
         binding = bindings["primary_provider"]
-        self.assertEqual("mindlogic", binding.provider)
+        self.assertEqual("factchat", binding.provider)
         self.assertEqual("runtime-version", binding.credential_version)
         self.assertEqual(CredentialSource.PLATFORM_MANAGED, binding.credential_source)
         self.assertEqual("runtime-secret", resolved["primary_provider"].secret("api_key"))

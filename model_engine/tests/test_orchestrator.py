@@ -20,7 +20,7 @@ class OrchestratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             orchestrator = PipelineOrchestrator(
                 credential_resolver=DefaultCredentialResolver(
-                    credentials_file=_write_local_credentials(tmpdir, provider="nanobanana", api_key="local-secret"),
+                    credentials_file=_write_local_credentials(tmpdir, provider="gemini", api_key="local-secret"),
                     environ={},
                 )
             )
@@ -60,6 +60,7 @@ class OrchestratorTests(unittest.TestCase):
                 ),
                 StaticStage(
                     "inpaint",
+                    config={"provider": "gemini"},
                     patches=[
                         PatchOperation(
                             op=PatchOp.REPLACE_SOURCE_REF,
@@ -87,14 +88,14 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(1, len(result.document.text_blocks))
             self.assertEqual(2, len(result.stage_reports))
             self.assertIn("artifact://base-v2", result.artifacts)
-            self.assertEqual("nanobanana", result.stage_reports[1].provider.provider)
+            self.assertEqual("gemini", result.stage_reports[1].provider.provider)
             self.assertEqual(CredentialSource.USER_PERSONAL_PERSISTED, result.stage_reports[1].provider.credential_source)
 
     def test_failure_stops_later_stages(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             orchestrator = PipelineOrchestrator(
                 credential_resolver=DefaultCredentialResolver(
-                    credentials_file=_write_local_credentials(tmpdir, provider="nanobanana", api_key="local-secret"),
+                    credentials_file=_write_local_credentials(tmpdir, provider="gemini", api_key="local-secret"),
                     environ={},
                 )
             )
@@ -109,7 +110,7 @@ class OrchestratorTests(unittest.TestCase):
                     "inpaint",
                     status=StageStatus.FAILED,
                     error_code="provider_timeout",
-                    error_message="nanobanana timeout",
+                    error_message="gemini timeout",
                 ),
                 StaticStage(
                     "translation",
@@ -119,7 +120,7 @@ class OrchestratorTests(unittest.TestCase):
                             payload={"key": "translation", "value": {"should_not_run": True}},
                         )
                     ],
-                    config={"provider": "translation_provider"},
+                    config={"provider": "gemini"},
                 ),
             ]
 
@@ -152,7 +153,7 @@ class OrchestratorTests(unittest.TestCase):
             runtime_context = StageRuntimeContext(
                 mode=ExecutionMode.LOCAL,
                 workspace_uri=workspace.resolve().as_uri(),
-                session_provider_secrets={"nanobanana": "runtime-secret"},
+                session_provider_secrets={"gemini": "runtime-secret"},
                 metadata={"stage_artifact_dump": True},
             )
             stage = StaticStage(

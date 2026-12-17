@@ -85,6 +85,10 @@ Each translatable block should include:
 - `bbox` / `polygon`: geometry from detect. Translation does not recompute or change geometry.
 - `writing_mode`, `reading_order`, `source_region_ref`: preserved metadata.
 
+현재 페이지의 원문이 있는 블록만 한 요청에 담는다. 모든 대상에 `reading_order`가 있으면 그 순서로 읽는다. 순서가 불완전하고 모두 세로쓰기이며 좌표가 있으면 세로 범위가 겹치는 블록끼리 묶어 위에서 아래로, 묶음 안에서 오른쪽부터 읽는다. 그 외에는 입력 순서를 사용한다. OCR의 세로쓰기 순서도 같은 좌표 규칙을 사용한다. 이는 컷이나 화자를 인식하는 방식이 아니다.
+
+번역 요청에는 원문, 좌표, 쓰기 방향, 전달받은 화자와 정렬된 순번이 포함된다. 이전 페이지를 가져오지 않는다. 단계 보고서의 `context_scope`와 `order_source`에서 적용 범위와 순서 근거를 확인할 수 있다. 응답은 블록 식별자로 연결하여 기존 레이어 순서를 유지한다. 빈 원문은 기존 번역을 보존한다. 누락, 중복, 알 수 없는 식별자, 빈 번역은 `translation_invalid_output`으로 실패하고 수정 사항을 적용하지 않는다.
+
 If no text block has non-empty `source_lang_text`, model-engine fails the `translation` stage with `translation_invalid_output`.
 
 ## Response
@@ -117,7 +121,7 @@ The response patch still uses `replace_text_blocks`, but it is not a new detecti
         "payload": {
           "key": "translation",
           "value": {
-            "engine": "openai_compatible_translation",
+            "engine": "openai_compatible",
             "translated_count": 1,
             "missing_count": 0
           }

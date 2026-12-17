@@ -6,14 +6,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from model_engine.builtin_models.openai_compatible_translation import (
-    OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID,
+from model_engine.builtin_models.translation import (
+    TRANSLATION_MODEL_ID,
+    register_translation_model,
+    run_translation,
+)
+from model_engine.providers.text_chat import (
     _chat_completions_url,
     _chat_completion_response_text,
-    _normalize_translation_entries,
     _post_chat_completions,
-    register_openai_compatible_translation_model,
-    run_openai_compatible_translation,
 )
 from model_engine.contracts.artifacts import ArtifactDescriptor
 from model_engine.contracts.document_ir import DocumentIR, TextBlock
@@ -25,21 +26,19 @@ from model_engine.stages import AdapterBackedStage
 
 
 class OpenAICompatibleTranslationTests(unittest.TestCase):
-    def test_run_openai_compatible_translation_does_not_require_api_key(self) -> None:
+    def test_run_translation_does_not_require_api_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             request = _stage_request(Path(tmpdir))
 
-            response = run_openai_compatible_translation(
-                request,
-                translate_blocks_fn=_fake_translate_blocks,
-            )
+            with _mock_chat():
+                response = run_translation(request)
 
             self.assertEqual(StageStatus.SUCCEEDED, response.status)
-            self.assertEqual("openai_compatible_translation", response.stage_report.metrics["engine"])
+            self.assertEqual("openai_compatible", response.stage_report.metrics["engine"])
             self.assertEqual(2, response.stage_report.metrics["translated_count"])
             artifact = next(iter(response.artifacts.values()))
             payload = json.loads(Path(artifact.uri.removeprefix("file://")).read_text(encoding="utf-8"))
-            self.assertEqual("openai_compatible_translation", payload["engine"])
+            self.assertEqual("openai_compatible", payload["engine"])
             self.assertEqual("안녕", payload["blocks"][0]["translated_text"])
 
             document = request.document.clone()
@@ -49,28 +48,25 @@ class OpenAICompatibleTranslationTests(unittest.TestCase):
     def test_registry_runs_builtin_openai_compatible_translation_stage(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             registry = ModelRegistry()
-            register_openai_compatible_translation_model(registry)
+            register_translation_model(registry)
             stage = AdapterBackedStage(
                 "translation",
                 stage_kind=StageKind.TRANSLATION,
                 registry=registry,
-                preferred_model_id=OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID,
+                preferred_model_id=TRANSLATION_MODEL_ID,
                 config={
-                    "skip_provider_resolution": True,
+                    "provider": "openai_compatible",
                     "source_language": "Japanese",
                     "target_language": "Korean",
                 },
             )
 
-            with patch(
-                "model_engine.builtin_models.openai_compatible_translation._translate_blocks_with_openai_compatible",
-                side_effect=_fake_translate_blocks,
-            ):
+            with _mock_chat():
                 response = stage.run(_stage_request(Path(tmpdir)))
 
             self.assertEqual(StageStatus.SUCCEEDED, response.status)
             self.assertEqual(
-                OPENAI_COMPATIBLE_TRANSLATION_MODEL_ID,
+                TRANSLATION_MODEL_ID,
                 response.stage_report.metrics["model_id"],
             )
 
@@ -82,12 +78,6 @@ class OpenAICompatibleTranslationTests(unittest.TestCase):
         self.assertEqual(
             "hello",
             _chat_completion_response_text({"choices": [{"message": {"content": "hello"}}]}),
-        )
-        self.assertEqual(
-            [{"block_id": "b1", "translated_text": "안녕"}],
-            _normalize_translation_entries(
-                {"translations": [{"block_id": "b1", "translated_text": "안녕"}]}
-            ),
         )
 
     def test_post_chat_completions_sends_gateway_compatible_headers(self) -> None:
@@ -109,7 +99,7 @@ class OpenAICompatibleTranslationTests(unittest.TestCase):
             return _Response()
 
         with patch(
-            "model_engine.builtin_models.openai_compatible_translation.urlrequest.urlopen",
+            "model_engine.providers.text_chat.urlrequest.urlopen",
             side_effect=_fake_urlopen,
         ):
             _post_chat_completions(
@@ -167,7 +157,7 @@ def _stage_request(workspace_dir: Path) -> StageRequest:
             )
         },
         stage_config={
-            "skip_provider_resolution": True,
+            "provider": "openai_compatible",
             "base_url": "http://127.0.0.1:1234/v1",
             "source_language": "Japanese",
             "target_language": "Korean",
@@ -179,17 +169,19 @@ def _stage_request(workspace_dir: Path) -> StageRequest:
     )
 
 
-def _fake_translate_blocks(
-    blocks: list[TextBlock],
-    config: dict[str, object],
-    api_key: str | None,
-) -> list[dict[str, str]]:
-    _ = config
-    _ = api_key
-    return [
-        {"block_id": blocks[0].block_id, "translated_text": "안녕"},
-        {"block_id": blocks[1].block_id, "translated_text": "세계"},
-    ]
+def _mock_chat():
+    content = json.dumps(
+        {
+            "translations": [
+                {"block_id": "block_0002", "translated_text": "세계"},
+                {"block_id": "block_0001", "translated_text": "안녕"},
+            ]
+        }
+    )
+    return patch(
+        "model_engine.providers.text_chat._post_chat_completions",
+        return_value={"choices": [{"message": {"content": content}}]},
+    )
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@
 - [x] 중간보고서 작성 (docx + 주차별 연구노트 6개)
 - [x] main 머지 (`--no-ff Merge ui_engine: Cloud mode integration and CRUD UI`)
 - [x] **F4** AI 도구 연동 (검출 → 지움 → 번역 → 식자) — model_engine API 호출 + result-applier로 textBlock + bitmappery layer 자동 적용 (9740931, 팀 작업)
-- [x] Cloudflare tunnel 기반 서버 배포 인프라 (deploy.sh cron + .env.deploy + DEPLOY.md)
+- [x] Cloudflare tunnel 기반 서버 배포 인프라 (deploy.sh cron + .env.deploy + docs/deployment/DEPLOY.md)
 - [x] ui-engine 컨테이너 빌드 안정화 (Dockerfile npm install + lock 미포함 + deterministic 옵션)
 - [x] package-lock.json 추적 해제 (cross-platform 충돌 방지)
 - [x] Landing(`/`) / Login(`/login`) 풀페이지 + 라우터 가드 (`meta.requiresAuth` + `beforeEach` redirect to `/login?redirect=...`)

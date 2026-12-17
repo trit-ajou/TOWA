@@ -13,7 +13,25 @@
 - `INFERENCE_OUTPUT_SPEC.md`: 현재 구현 기준 model 추론 job 출력 envelope와 operation별 patch/artifact/stage report 명세
 - `SERVING_PLAN.md`: `API + Inference` 통합 서빙 컨테이너 전략과 단일 serving image 전환 계획
 - `NEXT_SESSION_HANDOFF.md`: 다음 세션 시작 시 바로 읽을 상태 요약과 우선순위 메모
-- `SPEC.md`, `../docs/http-contract.md`: 외부 엔진 경계와 SaaS/local 계약 참고
+- `SPEC.md`, `../../docs/contracts/http-contract.md`: 외부 엔진 경계와 SaaS/local 계약 참고
+
+## 페이지 번역
+
+`builtin.translation`이 프로바이더별 채팅 호출을 레지스트리에서 가져온다. [읽기 순서와 번역 결과 검증](TRANSLATE_REST_CONTRACT.md), [로컬 번역 서버 설정](../../docs/architecture/ai-provider-registry.md#페이지-번역)을 참고한다.
+
+## 인페인트 위치 정합
+
+마스크를 사용하는 인페인트와 오프라인 평가에서 페이지별 아핀 정합을 적용한다. 정합 채택 여부와 사유는 단계 보고서의 `registration`에서 확인한다. [적용 순서와 판정 기준](INPAINT_TEXT_REMOVAL_STATUS.md#페이지별-위치-정합)
+
+## 2026-12-16 — AI provider 일급 레지스트리
+
+- `providers/`: provider를 벤더 단위(`gemini`, `factchat`, `openai`, `openai_compatible`, `codex_cli`)로 정의하는 `ProviderSpec`·`ProviderRegistry`. 기능(`image_edit`, `text_chat`), 키 종류, 실행 모드, SaaS 개인 키 허용을 provider마다 선언. 개요: `../../docs/architecture/ai-provider-registry.md`
+- 이미지 편집 클라이언트는 Gemini·FactChat·OpenAI Images edits·Codex CLI를 지원한다. Codex CLI는 실행 시 셸, 로컬 이미지 열기, 하위 에이전트, 목표 관리, 웹 검색을 끈다. 입력은 직접 첨부하고 읽기 전용 샌드박스와 이벤트 감시를 함께 사용한다.
+- inpaint: `builtin.nanobanana.inpaint`·`builtin.mindlogic.inpaint`를 provider 무관한 `builtin.inpaint` 하나로 통합하고, 1013줄 모듈을 `inpaint.py`·`inpaint_compositing.py`·`inpaint_artifacts.py`로 분리. 합성·Telea 정리 동작은 그대로
+- credentials: 키를 provider id로 해석. stage 이름 기반 기본 provider와 `skip_provider_resolution` 제거, `codex_cli`는 `worker_identity` binding(local 전용)
+- `api/provider_routing.py`: `jobs.py`의 provider 라우팅을 이동. 서버 설정 키 `TOWA_TRANSLATION_BACKEND` → `TOWA_TRANSLATION_PROVIDER`(provider id), 플랫폼 키 `TOWA_PLATFORM_PROVIDER_<ID>_API_KEY`
+- 샘플·평가 스크립트는 같은 라우팅과 `scripts/provider_cli.py`를 쓴다. 쓰이지 않던 Mindlogic Google edit 경로와 probe 스크립트 제거
+- 테스트: provider 레지스트리, 이미지 편집 클라이언트(OpenAI 요청 형식, Codex 게이트), inpaint stage, credential·라우팅 계약. 전체 unittest 통과
 
 ## 2026-09-28 — SaaS credential mode 분리 + provider 라우팅 보안 수정
 
@@ -30,7 +48,11 @@
 이미 구현된 capability:
 
 - built-in `text_detection=CRAFT`
+  - 최초 검출과 인페인트 후 잔존 글자 검출은 프로세스 안에서 CPU와 CUDA별로 CRAFT를 한 번씩만 로드한다. 가중치는 프로세스가 종료될 때까지 메모리에 유지하고, 중복 로드와 동시 접근을 막기 위해 검출 요청은 순차 처리한다.
+  - 같은 프로세스에서 요청자, 작업 공간, 페이지, 원본 바이트와 검출 설정이 같으면 최근 16개 검출 결과의 좌표를 재사용한다. 작업마다 별도 산출물을 쓰고 `detection_cache_hit`로 재사용 여부를 남긴다. 편집 결과의 잔존 글자는 항상 새로 검출한다.
 - built-in `ocr=manga-ocr`
+  - 첫 글자 영역을 처리할 때 모델을 로드하고 이후 페이지에서도 재사용한다. OCR과 CRAFT는 각각 별도의 잠금을 사용한다.
+- 편집기의 ‘한 번에 번역·지우기’는 기존 `detect`와 `inpaint` 요청을 동시에 보낸다. OCR이 끝나면 검출한 블록으로 `translate`를 요청한다. 두 작업이 모두 성공한 뒤 번역 텍스트와 복원 레이어를 함께 적용한다. 개별 작업은 별도로 실행할 수 있다.
 - 규칙 기반 `mask_or_erase_planning`
 - built-in `inpaint=nanobanana(Vertex AI 경유)`
 - built-in `translation=OpenAI-compatible`
@@ -42,7 +64,7 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 
 최근 추가된 wiring:
 
-- 인페인트 보존성 정량 평가용 `scripts/evaluate_inpaint_preservation.py`를 추가했다. `model_engine/datasets/benchmark/`에 수동으로 넣은 만화 페이지를 대상으로 기존 `CRAFT -> mask_or_erase_planning -> inpaint` 파이프라인을 돌리고, provider full-page output을 baseline, UI alpha overlay 합성본을 experiment로 비교해 full/outside-mask/inside-mask MSE, RMSE, MAE, PSNR, global SSIM, changed pixel ratio, mask coverage를 `summary.json`, `results.json`, `results.csv`로 저장한다. 일본어 파일명 같은 non-ASCII benchmark input은 page workspace의 `input_page.png`로 물질화한 뒤 stage artifact로 넘긴다.
+- [인페인트 평가](../evaluation/README.md)는 실제 원고 보존성과 합성 글자 아래의 배경 복원을 분리한다. 생성 결과를 저장한 뒤 동일한 원출력으로 다섯 가지 방식을 비교한다. 실제 파이프라인을 직접 실행하는 보존성 평가는 `evaluation/inpaint/preservation.py`에서 제공한다.
 - 2026-05-29 기준 `detect` 결과 bbox 좌표계 검증을 완료했다. model-engine은 원본 이미지/문서 좌상단 기준 AABB(`bbox: {x, y, width, height}`)와 `polygon`을 함께 반환하며, Docker에서 현재 HEAD로 `CRAFT -> manga_ocr`를 새로 실행한 결과 OCR text block 12개와 CRAFT raw region 38개 모두 원본 `1075x1547` 이미지 범위 안에 있었다.
 - 같은 응답 JSON을 원본 이미지 위에 직접 그려 확인한 overlay에서도 bbox가 실제 말풍선/글자 위치에 정상적으로 겹쳤다. 확인용 산출물은 `model_engine/.runtime/bbox_debug_current_overlay/current_ocr_blocks_bbox_overlay.jpg`, `current_craft_regions_bbox_overlay.jpg`, `summary.json`에 남겨 두었다.
 - 따라서 현재 관측된 "텍스트 검출 시 UI에서 bbox 표시가 안 됨" 문제는 model-engine 좌표 산출 문제가 아니라 UI 결과 적용/렌더링 병목으로 판단한다. UI `result-applier`는 `bbox.x/y`만 텍스트 layer의 `left/top`으로 쓰고, `bbox.width/height`는 표시용 box로 보존/렌더링하지 않으며 layer 크기는 문서 전체 크기로 대체한다.
@@ -263,7 +285,7 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 
 참고:
 
-- 로컬 기본 `python3 -m compileall -q model_engine`은 macOS Python이 `/Users/kmins/Library/Caches/com.apple.python/...` 아래 pyc를 쓰려다가 sandbox 권한에 막힐 수 있다.
+- 로컬 기본 `python3 -m compileall -q model_engine`은 macOS Python이 `~/Library/Caches/com.apple.python/...` 아래 pyc를 쓰려다가 sandbox 권한에 막힐 수 있다.
 - 이 경우 위처럼 `PYTHONPYCACHEPREFIX=/private/tmp/towa_model_engine_pycache`를 지정한다.
 - `model_engine/tests/test_job_api.py`는 현재 로컬 Python 환경에 `fastapi`가 없으면 실행되지 않는다. Docker/API 의존성 환경에서 돌려야 한다.
 - 컨테이너 로그 확인 시 `model_job_` 또는 `model_stage_` event prefix로 필터링하면 된다.
@@ -582,7 +604,6 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 남은 보완:
 
 - JSON repair path 추가
-- `block_id` 누락 시 positional fallback 제거 또는 제한
 - OCR `needs_review`/warning 정보를 prompt에 반영
 - 많은 block에 대한 chunking 정책
 - retry/backoff 및 provider compatibility 보강
