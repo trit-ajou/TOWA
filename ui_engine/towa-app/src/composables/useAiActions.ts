@@ -13,7 +13,6 @@ import { BackendError } from '@/backend/errors'
 import type { AiJobCreateInput, AiJobSnapshot, AiOperationKind } from '@/backend/contracts'
 import type { Page, PageStatus } from '@/types/page'
 import type { PageSummary } from '@/file-adapter'
-import { runPagePipeline } from '@/ai/page-pipeline'
 import { applyAiJobSnapshotToCurrentPage } from '@/ai/result-applier'
 import { PERSONAL_PROVIDERS, jobCredentialContext, loadAiCredentials, type JobCredentialContext } from '@/ai/ai-credentials'
 import { getTextMeta, isTextLayer } from '@/utils/text-layer'
@@ -95,7 +94,7 @@ export function useAiActions() {
             source_ref: 'artifact://input/primary_bitmap',
           },
         ],
-        text_blocks: textLayers.map((layer) => {
+        text_blocks: operationKind === 'pipeline' ? [] : textLayers.map((layer) => {
           const meta = getTextMeta(layer)
           // detect 응답에서 받은 polygon/reading_order/writing_mode/source_region_ref는
           // 그대로 다시 model-engine에 돌려주어야 translate stage가 동일 컨텍스트로
@@ -194,11 +193,8 @@ export function useAiActions() {
       const input = await buildInput(action)
       const sessionKey = (store.state as { auth?: { sessionKey: string | null } }).auth?.sessionKey ?? null
       const opts = sessionKey ? { sessionKey } : undefined
-      const submit = async (job: AiJobCreateInput) => {
-        const created = await backend.aiJobs.createJob(job, opts)
-        return pollUntilTerminal(created.jobId, sessionKey)
-      }
-      const final = action === 'pipeline' ? await runPagePipeline(input, submit) : await submit(input)
+      const created = await backend.aiJobs.createJob(input, opts)
+      const final = await pollUntilTerminal(created.jobId, sessionKey)
       if (final.status === 'succeeded') {
         const applied = await applyAiJobSnapshotToCurrentPage({
           store,

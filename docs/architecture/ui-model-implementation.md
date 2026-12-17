@@ -189,10 +189,9 @@ UI가 맞춰야 하는 현재 구현 기준 create request는 아래다.
 - `translate`
 - `inpaint`
 
-주의:
+- `pipeline`은 원본 한 장을 전송하고 하나의 작업 번호로 번역문과 복원 레이어를 함께 받는다.
 
-- `detect_and_translate` 같은 composite op는 현재 구현 대상이 아니다.
-- UI가 composite op를 원하면 별도 합의 후 enum과 pipeline selection을 함께 늘려야 한다.
+개별 번역은 `metadata`에 기존 글자 블록을 포함하고 이미지와 업로드 참조를 생략한다. 구체적인 동작과 사용량은 [HTTP 계약](../contracts/http-contract.md#operation-mapping)을 따른다.
 
 ### `document`
 

@@ -50,18 +50,20 @@ interface EmulatedJobRecord {
 
 interface EmulatedSessionRecord extends LoginResult {}
 
-type EmulatedOperationKind = Exclude<AiJobCreateInput['operationKind'], 'pipeline'>
+type EmulatedOperationKind = AiJobCreateInput['operationKind']
 
 const OPERATION_STAGE_NAMES = {
-  detect: ['text_detection'],
+  detect: ['text_detection', 'ocr'],
   inpaint: ['text_detection', 'mask_or_erase_planning', 'inpaint'],
-  translate: ['text_detection', 'ocr', 'translation'],
+  translate: ['translation'],
+  pipeline: ['text_detection', 'ocr', 'translation', 'mask_or_erase_planning', 'inpaint'],
 } as const
 
 const OPERATION_META_KEYS = {
   detect: 'text_detection',
   inpaint: 'inpaint',
   translate: 'translation',
+  pipeline: 'pipeline',
 } as const
 
 export function createEmulatedAppBackend(): AppBackend {
@@ -132,15 +134,6 @@ export function createEmulatedAppBackend(): AppBackend {
 
   const aiJobs: AiJobsBackend = {
     async createJob(input: AiJobCreateInput, options: AuthRequestOptions = {}): Promise<AiJobCreateResult> {
-      if (input.operationKind === 'pipeline') {
-        throw new BackendError({
-          code: 'model_validation_error',
-          message: 'Unsupported operation_kind: pipeline',
-          retryable: false,
-          details: null,
-        })
-      }
-
       const ownerScope = toOwnerScope(input, options)
       const requestFingerprint = toRequestFingerprint(input)
       const scopedKey = `${ownerScope}::${input.idempotencyKey}`
@@ -250,7 +243,7 @@ export function createEmulatedAppBackend(): AppBackend {
       }
       const documentPatch = buildTerminalDocumentPatch(record)
       const artifacts = buildTerminalArtifacts(record)
-      if (record.operationKind === 'inpaint') {
+      if (record.operationKind === 'inpaint' || record.operationKind === 'pipeline') {
         artifactBlobs.get(record.jobId)?.set(
           `artifact://emu/${record.jobId}/inpaint.png`,
           tinyPngBlob(),
@@ -673,7 +666,7 @@ function assertCanReadJob(record: EmulatedJobRecord, options: AuthRequestOptions
 
 function buildTerminalArtifacts(record: EmulatedJobRecord): Record<string, TransportArtifactDescriptor> {
   const artifacts = clone(record.artifacts)
-  if (record.operationKind !== 'inpaint') {
+  if (record.operationKind !== 'inpaint' && record.operationKind !== 'pipeline') {
     return artifacts
   }
 
@@ -694,14 +687,14 @@ function buildTerminalDocumentPatch(record: EmulatedJobRecord): TransportDocumen
   const metaKey = OPERATION_META_KEYS[record.operationKind]
   const patches: TransportDocumentPatch['patches'] = []
 
-  if (record.operationKind === 'detect' || record.operationKind === 'translate') {
+  if (record.operationKind !== 'inpaint') {
     patches.push({
       op: 'replace_text_blocks',
       payload: { text_blocks: emulatedTextBlocks(record) },
     })
   }
 
-  if (record.operationKind === 'inpaint') {
+  if (record.operationKind === 'inpaint' || record.operationKind === 'pipeline') {
     patches.push({
       op: 'add_layer',
       payload: {
@@ -736,7 +729,7 @@ function buildTerminalDocumentPatch(record: EmulatedJobRecord): TransportDocumen
 
 function emulatedTextBlocks(record: EmulatedJobRecord): Record<string, unknown>[] {
   const existing = Array.isArray(record.document.text_blocks) ? record.document.text_blocks : []
-  if (existing.length > 0) {
+  if (existing.length > 0 && record.operationKind !== 'pipeline') {
     return existing.map((block, index) => normalizeEmulatedTextBlock(block, index, record))
   }
 
@@ -744,7 +737,7 @@ function emulatedTextBlocks(record: EmulatedJobRecord): Record<string, unknown>[
     {
       block_id: `emu_block_${record.jobId}_1`,
       source_lang_text: 'Sample text',
-      translated_text: record.operationKind === 'translate' ? '샘플 번역' : '',
+      translated_text: record.operationKind === 'detect' ? '' : '샘플 번역',
       bbox: { x: 40, y: 40, width: 220, height: 80 },
       reading_order: 1,
       writing_mode: 'horizontal',

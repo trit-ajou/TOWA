@@ -179,6 +179,7 @@ function shouldUseJsonContentType(body: BodyInit | null | undefined): boolean {
 
 function buildAiJobMultipart(input: AiJobCreateInput): FormData {
   const formData = new FormData()
+  const upload = input.operationKind !== 'translate'
   const mediaType = input.primaryBitmap.type || 'image/png'
   const primaryBitmapArtifact: TransportArtifactDescriptor = {
     artifact_ref: 'artifact://input/primary_bitmap',
@@ -194,7 +195,7 @@ function buildAiJobMultipart(input: AiJobCreateInput): FormData {
     document: input.document,
     artifacts: {
       ...(input.artifacts ?? {}),
-      [primaryBitmapArtifact.artifact_ref]: primaryBitmapArtifact,
+      ...(upload ? { [primaryBitmapArtifact.artifact_ref]: primaryBitmapArtifact } : {}),
     },
     runtime_context: input.runtimeContext,
   }
@@ -204,7 +205,7 @@ function buildAiJobMultipart(input: AiJobCreateInput): FormData {
     new Blob([JSON.stringify(metadataPayload)], { type: 'application/json' }),
     'metadata.json',
   )
-  formData.append('primary_bitmap', input.primaryBitmap, 'primary-bitmap.png')
+  if (upload) formData.append('primary_bitmap', input.primaryBitmap, 'primary-bitmap.png')
   return formData
 }
 
