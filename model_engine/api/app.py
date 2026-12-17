@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
 import json
 import logging
+from collections.abc import Callable
+from contextlib import ExitStack, asynccontextmanager, suppress
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, Request, UploadFile, status
@@ -10,14 +12,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from .jobs import (
-    ModelJobError,
-    ModelJobManager,
-    UploadedBinaryPart,
-    submission_from_api_payload,
-    submission_from_multipart_payload,
-)
 from ..logging_utils import log_event
+from .artifact_io import UploadedBinaryPart
+from .job_types import ModelJobError
+from .jobs import ModelJobManager
 from .schemas import (
     ModelJobCreateRequest,
     UsageJobCaptureRequest,
@@ -30,8 +28,21 @@ from .service_bridge import (
     ServiceEngineUnavailableError,
 )
 from .settings import get_settings
+from .submissions import submission_from_api_payload
 
 logger = logging.getLogger(__name__)
+
+
+class ArtifactResponse(FileResponse):
+    """Keep the result alive until the final byte, including client disconnects."""
+
+    def __init__(self, download, lease: ExitStack):
+        super().__init__(download.path, media_type=download.descriptor.media_type)
+        self.lease = lease
+
+    async def __call__(self, scope, receive, send):
+        with self.lease:
+            await super().__call__(scope, receive, send)
 
 
 def create_app(
@@ -41,7 +52,23 @@ def create_app(
     settings = get_settings()
     service_client_factory = lambda: _service_bridge_client()
     job_manager = job_manager or ModelJobManager(service_client_factory=service_client_factory)
-    application = FastAPI(title=settings.app_name)
+    async def sweep():
+        while True:
+            await asyncio.sleep(60)
+            await asyncio.to_thread(job_manager.reap)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        cleanup = asyncio.create_task(sweep())
+        try:
+            yield
+        finally:
+            cleanup.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup
+            await asyncio.to_thread(job_manager.close)
+
+    application = FastAPI(title=settings.app_name, lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins(),
@@ -60,8 +87,8 @@ def create_app(
     ) -> JSONResponse:
         try:
             submission = await _submission_from_http_request(request)
-            status_code, response = job_manager.create_job(
-                submission,
+            status_code, response = await asyncio.to_thread(
+                job_manager.create_job, submission,
                 authorization=authorization,
             )
             return JSONResponse(status_code=status_code, content=response)
@@ -138,15 +165,11 @@ def create_app(
         authorization: Annotated[str | None, Header()] = None,
     ) -> Any:
         try:
-            download = job_manager.get_artifact(
-                job_id,
-                artifact_ref=artifact_ref,
-                authorization=authorization,
-            )
-            return FileResponse(
-                download.path,
-                media_type=download.descriptor.media_type,
-            )
+            with ExitStack() as lease:
+                download = lease.enter_context(job_manager.download(
+                    job_id, artifact_ref=artifact_ref, authorization=authorization,
+                ))
+                return ArtifactResponse(download, lease.pop_all())
         except ModelJobError as exc:
             return _error_response(
                 status_code=exc.status_code,
@@ -355,7 +378,7 @@ async def _submission_from_http_request(request: Request):
             )
         finally:
             await primary_bitmap.close()
-        return submission_from_multipart_payload(payload, primary_bitmap=upload)
+        return submission_from_api_payload(payload, primary_bitmap=upload)
 
     if content_type.startswith("application/json") or not content_type:
         payload = ModelJobCreateRequest.model_validate(await request.json())

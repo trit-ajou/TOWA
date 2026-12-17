@@ -59,19 +59,15 @@ def build_translation_manifest() -> StageManifest:
 
 
 def build_translation_adapter() -> CallableModelAdapter:
-    return CallableModelAdapter.from_import_path(
+    return CallableModelAdapter(
         build_translation_manifest(),
-        import_path=("model_engine.builtin_models.translation:translation_handler"),
+        entrypoint=run_translation,
     )
 
 
 def register_translation_model(registry: ModelRegistry) -> str:
     registry.register(build_translation_adapter())
     return TRANSLATION_MODEL_ID
-
-
-def translation_handler(request: StageRequest) -> StageResponse:
-    return run_translation(request)
 
 
 _INSTRUCTIONS = """Translate the supplied manga page as a conversation. The blocks are in estimated

@@ -773,7 +773,7 @@ media validation:
 의미:
 
 - `healthz`: model 컨테이너 헬스체크
-- `/v1/jobs`: placeholder async job create, status API
+- `/v1/jobs`: async job create, status API
 - `bridge/service/*`: service contract pass-through smoke test
 
 주의:
@@ -890,8 +890,10 @@ Content-Type: application/json
 - `saas` job idempotency는 caller scope다
 - 같은 caller가 같은 `idempotency_key`를 다른 payload로 재사용하면 `409 model_job_conflict`다
 - cloud 모드에서 bearer가 없으면 `401 session_key_required`다
-- 현재 내부 실행은 placeholder executor 기반이다
-- `pipeline`은 현재 `422 model_validation_error`다
+- 한 프로세스가 동시에 최대 4개 작업을 실행한다. 대기 포함 16개가 차면 새 작업은 사용량 예약 전에 `429 job_queue_full`로 거절한다. 같은 요청의 재조회는 가능하다.
+- 과금 처리를 마치고 종료 상태를 공개할 때 서비스 세션 키와 개인 키를 작업에서 지운다.
+- 서버는 종료 후 한 시간 동안 결과를 보관한다. 분 단위 정리 시 다운로드 중인 작업은 건너뛴다. 정리된 작업은 조회하면 404가 되며 같은 키에 대한 모델 엔진의 중복 방지도 끝난다. 작업 상태는 프로세스 재시작을 넘겨 보존되지 않는다.
+- 서버가 만든 업로드 및 작업 디렉터리만 정리한다. 호출자가 지정한 파일 작업 공간은 호출자가 관리한다.
 
 ### `GET /v1/jobs/{job_id}`
 
@@ -1016,7 +1018,9 @@ terminal state:
 - `detect` -> `text_detection`, `ocr`
 - `inpaint` -> `text_detection`, `mask_or_erase_planning`, `inpaint`
 - `translate` -> `translation`
-- `pipeline` -> 명시된 pipeline config에 따름
+- `pipeline`은 한 요청에 원본 한 장을 첨부한다. `text_detection` 결과를 공유해 `ocr → translation`과 `mask_or_erase_planning → inpaint`를 병렬 실행한다. 복원 뒤 잔존 글자 검사는 별도다.
+- 두 경로가 모두 성공하면 최종 번역문으로 `replace_text_blocks`를 한 번 적용하고 같은 작업에서 복원 레이어를 내려받는다. 한쪽이라도 실패하면 문서 변경을 반환하지 않는다. 이미 실행된 외부 호출 비용까지 취소되지는 않는다.
+- 개별 `translate` 요청은 기존 글자 블록과 메타데이터만 보낸다.
 
 `detect` 성공 응답 규칙:
 
@@ -1058,7 +1062,7 @@ standalone flow:
 
 호환 규칙:
 
-- 현재 service usage enum은 `mask|translate|inpaint`만 받는다
+- 서비스 사용량 종류는 `mask|translate|inpaint|pipeline`이다. 플랫폼 키로 실행하는 `pipeline`은 45단위(5 + 20 + 20)를 한 번 예약한다. 성공 시 한 번 차감하고 실패하면 전액 해제한다. 개인 키는 예약하지 않는다.
 - 그래서 model의 `detect` 작업은 usage create 시 임시로 `mask`로 매핑한다
 - UI와 model 사이 외부 계약은 계속 `detect`를 사용한다
 - service public enum이 확장되면 이 임시 매핑은 제거 가능하다
@@ -1075,9 +1079,7 @@ standalone flow:
 ## What Still Needs Implementation
 
 - `GET /v1/jobs/{job_id}` persistent status store
-- 번역 pipeline의 실제 stage 구현
 - model-side artifact transport와 최종 cross-engine result schema
-- `pipeline` operation의 실제 지원
 
 ## Out Of Scope
 

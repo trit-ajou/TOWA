@@ -57,6 +57,21 @@ describe('real backend adapters', () => {
     )
   })
 
+  it.each(['pipeline', 'translate'] as const)('sends only required input for %s', async operationKind => {
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ job_id: 'one', operation_kind: operationKind })))
+    const backend = createRealAppBackend({ serviceEngineUrl: '/service', modelEngineUrl: '/model' })
+    await backend.aiJobs.createJob({
+      operationKind, idempotencyKey: 'page', requestRef: 'page', document: { id: 'p' },
+      primaryBitmap: new Blob(['png']), runtimeContext: { mode: 'local', workspace_uri: 'workspace://p' },
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const body = vi.mocked(fetch).mock.calls[0][1]?.body as FormData
+    expect(body.getAll('primary_bitmap')).toHaveLength(operationKind === 'pipeline' ? 1 : 0)
+    const meta = JSON.parse(await (body.get('metadata') as Blob).text())
+    expect(meta.operation_kind).toBe(operationKind)
+    expect(Boolean(meta.artifacts['artifact://input/primary_bitmap'])).toBe(operationKind === 'pipeline')
+  })
+
   it('posts model jobs as multipart metadata plus primary bitmap', async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(
@@ -251,6 +266,19 @@ describe('real backend adapters', () => {
 })
 
 describe('emulated backend adapters', () => {
+  it('returns translated text and the matching graphic in one page job', async () => {
+    const { aiJobs } = createEmulatedAppBackend()
+    const { jobId } = await aiJobs.createJob({
+      operationKind: 'pipeline', idempotencyKey: 'page', requestRef: 'page', document: { id: 'p' },
+      primaryBitmap: new Blob(['png']), runtimeContext: { mode: 'local', workspace_uri: 'workspace://p' },
+    })
+    await aiJobs.getJob(jobId)
+    const result = await aiJobs.getJob(jobId)
+    expect(result.documentPatch.patches.map(p => p.op)).toEqual(['replace_text_blocks', 'add_layer', 'set_stage_meta'])
+    expect(result.documentPatch.patches[0].payload.text_blocks).toMatchObject([{ translated_text: '샘플 번역' }])
+    expect(result.artifacts[`artifact://emu/${jobId}/inpaint.png`]).toBeDefined()
+  })
+
   it('emulates login and polling lifecycle without network calls', async () => {
     const backend = createEmulatedAppBackend()
     const login = await backend.auth.login({ email: 'user@example.com', password: 'pw' })

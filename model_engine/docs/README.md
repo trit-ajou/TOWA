@@ -1118,22 +1118,13 @@ SaaS와 local의 차이는 인증/정산 레이어에만 있다.
 
 ## 17. Container Strategy
 
-컨테이너는 역할별로 분리한다.
+`model_engine/Dockerfile`에서 실행 목적에 따라 빌드 대상을 선택한다.
 
-- `Dockerfile`
-  - 기본 개발/테스트 이미지
-  - 공통 계약층, orchestrator, IPC, adapter 테스트를 빠르게 재현하는 용도
-  - 무거운 로컬 추론 의존성은 넣지 않는다
+- `test`는 기본 대상이다. Python 3.11에서 API와 계약 테스트를 실행한다.
+- `api`는 루트 Compose에서 사용하는 FastAPI 서버다.
+- `inference`는 `docker-compose.inference.yml`의 샘플과 가중치 준비 명령에 사용한다.
 
-- `Dockerfile.inference`
-  - 로컬 추론 이미지
-  - CRAFT 같은 built-in 모델 의존성을 담는다
-  - 이후 OCR/local model/GPU 런타임도 이 계열에서 확장한다
-  - 단, 모든 custom model을 여기에 계속 합치지 않고 runtime family별 이미지로 분화하는 것을 우선한다
-
-- `docker-compose.runtime.yml`
-  - runtime family별 worker image를 정리하는 초안 파일
-  - orchestrator와 worker 이미지를 한꺼번에 관리할 때 기준으로 사용한다
+`api`와 `inference`는 CRAFT 호환성을 위해 같은 Python 3.10 런타임을 공유한다.
 
 의존성 파일도 같은 원칙으로 분리한다.
 

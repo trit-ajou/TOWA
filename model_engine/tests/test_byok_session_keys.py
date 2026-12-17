@@ -3,7 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 import unittest
 
-from model_engine.api.jobs import ModelJobError, ModelJobManager
+from model_engine.api.jobs import ModelJobManager
+from model_engine.api.job_types import ModelJobError
 from model_engine.api.provider_routing import inpaint_route, translation_route
 from model_engine.builtin_models import (
     INPAINT_MODEL_ID,

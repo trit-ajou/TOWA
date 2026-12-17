@@ -1,13 +1,12 @@
+x-inference: &inference
+  build:
+    context: .
+    target: inference
+  image: towa-model-engine-inference:latest
+
 services:
   craft-sample:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
-    environment:
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
+    <<: *inference
     volumes:
       - ./.runtime:/workspace_out
       - ./.cache/models:/cache/models
@@ -20,16 +19,7 @@ services:
       - /workspace_out
 
   ocr-sample:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
-    environment:
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
+    <<: *inference
     volumes:
       - ./.runtime:/workspace_out
       - ./.cache/models:/cache/models
@@ -42,10 +32,7 @@ services:
       - /workspace_out
 
   translation-sample:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
+    <<: *inference
     environment:
       TOWA_GEMINI_API_KEY: ${TOWA_GEMINI_API_KEY:-}
       TOWA_FACTCHAT_API_KEY: ${TOWA_FACTCHAT_API_KEY:-}
@@ -53,11 +40,6 @@ services:
       TOWA_TRANSLATION_MODEL_NAME: ${TOWA_TRANSLATION_MODEL_NAME:-}
       TOWA_OPENAI_COMPATIBLE_BASE_URL: ${TOWA_OPENAI_COMPATIBLE_BASE_URL:-}
       TOWA_OPENAI_COMPATIBLE_API_KEY: ${TOWA_OPENAI_COMPATIBLE_API_KEY:-}
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
     volumes:
       - ./.runtime:/workspace_out
       - ./.cache/models:/cache/models
@@ -70,10 +52,7 @@ services:
       - /workspace_out
 
   pipeline:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
+    <<: *inference
     environment:
       TOWA_GEMINI_API_KEY: ${TOWA_GEMINI_API_KEY:-}
       TOWA_FACTCHAT_API_KEY: ${TOWA_FACTCHAT_API_KEY:-}
@@ -84,11 +63,6 @@ services:
       TOWA_OPENAI_API_KEY: ${TOWA_OPENAI_API_KEY:-}
       TOWA_INPAINT_PROVIDER: ${TOWA_INPAINT_PROVIDER:-}
       TOWA_INPAINT_MODEL_NAME: ${TOWA_INPAINT_MODEL_NAME:-}
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
     volumes:
       - ./.runtime:/workspace_out
       - ./.cache/models:/cache/models
@@ -101,16 +75,7 @@ services:
       - /workspace_out
 
   craft-preload:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
-    environment:
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
+    <<: *inference
     volumes:
       - ./.cache/models:/cache/models
     command:
@@ -120,16 +85,7 @@ services:
       - /cache/models
 
   ocr-preload:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
-    environment:
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
+    <<: *inference
     volumes:
       - ./.cache/models:/cache/models
     command:
@@ -139,21 +95,13 @@ services:
       - /cache/models
 
   inpaint-sample:
-    build:
-      context: .
-      dockerfile: Dockerfile.inference
-    image: towa-model-engine-inference:latest
+    <<: *inference
     environment:
       TOWA_GEMINI_API_KEY: ${TOWA_GEMINI_API_KEY:-}
       TOWA_FACTCHAT_API_KEY: ${TOWA_FACTCHAT_API_KEY:-}
       TOWA_OPENAI_API_KEY: ${TOWA_OPENAI_API_KEY:-}
       TOWA_INPAINT_PROVIDER: ${TOWA_INPAINT_PROVIDER:-}
       TOWA_INPAINT_MODEL_NAME: ${TOWA_INPAINT_MODEL_NAME:-}
-      HOME: /cache/models
-      XDG_CACHE_HOME: /cache/models
-      TORCH_HOME: /cache/models/torch
-      HF_HOME: /cache/models/huggingface
-      TRANSFORMERS_CACHE: /cache/models/huggingface/transformers
     volumes:
       - ./.runtime:/workspace_out
       - ./.cache/models:/cache/models

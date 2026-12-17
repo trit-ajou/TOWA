@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-import tempfile
+from tempfile import TemporaryDirectory
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
 from ..contracts.artifacts import ArtifactDescriptor, ArtifactStatus
+from ..contracts.stages import StageRuntimeContext
+from .job_types import ModelJobError, ModelJobRecord
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ def artifact_descriptors_from_api_payload(
     *,
     primary_bitmap: UploadedBinaryPart | None = None,
     primary_bitmap_checksum: str | None = None,
+    upload_dir: Path | None = None,
 ) -> dict[str, ArtifactDescriptor]:
     normalized: dict[str, ArtifactDescriptor] = {}
     resolved_primary_uri: str | None = None
@@ -65,14 +69,17 @@ def artifact_descriptors_from_api_payload(
             raise ValueError(f"Unsupported upload artifact uri: {upload_uri}")
         if upload_uri == "upload://primary_bitmap":
             referenced_primary_upload = True
-            if primary_bitmap is None or primary_bitmap_checksum is None:
-                raise ValueError("primary_bitmap upload is required when metadata references upload://primary_bitmap")
+            if primary_bitmap is None or primary_bitmap_checksum is None or upload_dir is None:
+                raise ValueError(
+                    "primary_bitmap upload is required when metadata references upload://primary_bitmap"
+                )
             if resolved_primary_uri is None:
-                resolved_primary_uri = _persist_uploaded_binary(primary_bitmap)
+                resolved_primary_uri = _persist_uploaded_binary(primary_bitmap, upload_dir)
             descriptor_payload = {
                 **descriptor_payload,
                 "uri": resolved_primary_uri,
-                "media_type": primary_bitmap.media_type or descriptor_payload.get("media_type", "application/octet-stream"),
+                "media_type": primary_bitmap.media_type
+                or descriptor_payload.get("media_type", "application/octet-stream"),
                 "byte_size": len(primary_bitmap.content),
                 "checksum": primary_bitmap_checksum,
                 "metadata": {
@@ -84,7 +91,9 @@ def artifact_descriptors_from_api_payload(
         normalized[artifact_ref] = artifact_descriptor_from_api_data(descriptor_payload)
 
     if primary_bitmap is not None and not referenced_primary_upload:
-        raise ValueError("primary_bitmap upload was provided but metadata does not reference upload://primary_bitmap")
+        raise ValueError(
+            "primary_bitmap upload was provided but metadata does not reference upload://primary_bitmap"
+        )
 
     return normalized
 
@@ -138,10 +147,9 @@ def file_artifact_path(descriptor: ArtifactDescriptor) -> Path:
     return Path(path)
 
 
-def _persist_uploaded_binary(upload: UploadedBinaryPart) -> str:
+def _persist_uploaded_binary(upload: UploadedBinaryPart, upload_dir: Path) -> str:
     suffix = _upload_suffix(upload)
-    upload_dir = Path(tempfile.mkdtemp(prefix="towa_model_job_upload_"))
-    file_path = upload_dir / f"{upload.part_name}{suffix}"
+    file_path = upload_dir / f"primary_bitmap{suffix}"
     file_path.write_bytes(upload.content)
     return file_path.resolve().as_uri()
 
@@ -161,3 +169,42 @@ def _parse_datetime(value: Any) -> Optional[datetime]:
     if value is None:
         return None
     return datetime.fromisoformat(str(value))
+
+
+def runtime_context_for_job_execution(record: ModelJobRecord) -> StageRuntimeContext:
+    # Billing credentials belong to the job manager, never to model stages.
+    context = replace(record.runtime_context, service_session_key=None)
+    if urlparse(context.workspace_uri).scheme == "file":
+        return context
+
+    root = Path(os.environ.get("TOWA_MODEL_ENGINE_WORKSPACE_ROOT", "/tmp/towa_model_engine/workspaces"))
+    root.mkdir(parents=True, exist_ok=True)
+    record.workspace = TemporaryDirectory(dir=root, prefix=record.job_id + "_")
+    workspace_path = Path(record.workspace.name).resolve()
+    metadata = dict(record.runtime_context.metadata)
+    metadata.setdefault("client_workspace_uri", record.runtime_context.workspace_uri)
+    return replace(
+        context,
+        workspace_uri=workspace_path.as_uri(),
+        metadata=metadata,
+    )
+
+
+def artifact_download(descriptor: ArtifactDescriptor, artifact_ref: str) -> JobArtifactDownload:
+    try:
+        artifact_path = file_artifact_path(descriptor)
+    except UnsupportedArtifactUriError as exc:
+        raise ModelJobError(
+            status_code=422,
+            code="model_artifact_unsupported_uri",
+            message=exc.message,
+            details={"artifact_ref": exc.artifact_ref, "uri": exc.uri},
+        ) from exc
+    if not artifact_path.is_file():
+        raise ModelJobError(
+            status_code=404,
+            code="model_artifact_not_found",
+            message=f"Artifact binary does not exist for ref: {artifact_ref}",
+            details={"artifact_ref": artifact_ref},
+        )
+    return JobArtifactDownload(descriptor=descriptor, path=artifact_path)

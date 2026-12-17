@@ -21,7 +21,7 @@ python3 model_engine/scripts/run_craft_sample.py --image model_engine/samples/dl
 
 ```bash
 cd model_engine
-docker build -f Dockerfile.inference -t towa-model-engine-inference .
+docker build --target inference -t towa-model-engine-inference .
 docker run --rm -v "$(pwd)/samples:/app/model_engine/samples" towa-model-engine-inference \
   python3 /app/model_engine/scripts/run_craft_sample.py \
   --image /app/model_engine/samples/dlsite/sample.jpg

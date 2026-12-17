@@ -64,19 +64,15 @@ def build_craft_text_detection_manifest() -> StageManifest:
 
 
 def build_craft_text_detection_adapter() -> CallableModelAdapter:
-    return CallableModelAdapter.from_import_path(
+    return CallableModelAdapter(
         build_craft_text_detection_manifest(),
-        import_path="model_engine.builtin_models.craft_text_detection:craft_text_detection_handler",
+        entrypoint=run_craft_text_detection,
     )
 
 
 def register_craft_text_detection_model(registry: ModelRegistry) -> str:
     registry.register(build_craft_text_detection_adapter())
     return CRAFT_TEXT_DETECTION_MODEL_ID
-
-
-def craft_text_detection_handler(request: StageRequest) -> StageResponse:
-    return run_craft_text_detection(request)
 
 
 def run_craft_text_detection(

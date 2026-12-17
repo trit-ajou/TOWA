@@ -83,11 +83,6 @@
 
 - `ServiceEngineBridgeClient`는 `authorization` 문자열을 그대로 upstream request header에 넣는다.
 
-`model_engine/service_engine/client.py`
-
-- `ServiceEngineClient`는 `session_key`를 받아 `_bearer_token()`으로 `Bearer <session_key>`를 만든다.
-- direct runner path는 raw `Authorization` 헤더가 아니라 plain `session_key`를 입력으로 받는 형태다.
-
 ### Service engine
 
 `service_engine/app/api/dependencies.py`
@@ -124,29 +119,7 @@ Authorization: Bearer <session_key>
 - 현재 구현은 `service_engine`에 별도의 `/auth/validate` 같은 검증 호출을 먼저 보내지 않는다.
 - 세션 유효성 검증은 `POST /usage/jobs`, `POST /usage/jobs/{job_id}/capture`, `POST /usage/jobs/{job_id}/release` 경로에서 service가 수행한다.
 
-### 3.1.1 Direct runner path
-
-현재 코드에는 HTTP API 외에 direct runner 경로도 있다.
-
-`model_engine/orchestrator.py`의 `ServiceBackedPipelineRunner`는:
-
-- `runtime_context.service_session_key`
-- `runtime_context.service_base_url`
-
-를 명시적으로 요구한다.
-
-즉 현재 세션 전달 경로는 둘로 나뉜다.
-
-1. HTTP API 경로
-- 입력: raw `Authorization` 헤더
-- 내부 저장 형태: `runtime_context.service_session_key`
-- 사용 위치: `ModelJobManager`
-
-2. direct runner 경로
-- 입력: plain `service_session_key`
-- 사용 위치: `ServiceBackedPipelineRunner`
-
-둘 다 최종적으로는 service usage API를 호출하지만, 입력 형태가 다르다.
+작업 관리자는 사용량 처리를 위해 세션 키를 보관하고 모델 실행 환경에서는 제외한다. 정산 시도가 끝나면 완료 상태를 공개하기 전에 세션 키와 개인 키를 작업에서 지운다.
 
 ### 3.2 Job 소유권 판정
 

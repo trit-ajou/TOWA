@@ -77,19 +77,15 @@ def build_inpaint_manifest() -> StageManifest:
 
 
 def build_inpaint_adapter() -> CallableModelAdapter:
-    return CallableModelAdapter.from_import_path(
+    return CallableModelAdapter(
         build_inpaint_manifest(),
-        import_path="model_engine.builtin_models.inpaint:inpaint_handler",
+        entrypoint=run_inpaint,
     )
 
 
 def register_inpaint_model(registry: ModelRegistry) -> str:
     registry.register(build_inpaint_adapter())
     return INPAINT_MODEL_ID
-
-
-def inpaint_handler(request: StageRequest) -> StageResponse:
-    return run_inpaint(request)
 
 
 def run_inpaint(

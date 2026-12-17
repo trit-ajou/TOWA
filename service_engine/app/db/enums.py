@@ -7,6 +7,7 @@ class UserStatus(StrEnum):
 
 
 class UsageOperationKind(StrEnum):
+    PIPELINE = "pipeline"
     MASK = "mask"
     TRANSLATE = "translate"
     INPAINT = "inpaint"

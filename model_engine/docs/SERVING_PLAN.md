@@ -25,7 +25,7 @@
 
 기준 파일:
 
-- `Dockerfile.api`
+- `Dockerfile`의 `api` 대상
 - root `docker-compose.yml`의 `model-engine`
 
 역할:
@@ -43,7 +43,7 @@
 
 기준 파일:
 
-- `Dockerfile.inference`
+- `Dockerfile`의 `inference` 대상
 - `docker-compose.inference.yml`
 
 역할:
@@ -140,7 +140,7 @@
 기준 파일:
 
 - `api/jobs.py`
-- `service_engine/client.py`
+- `api/service_bridge.py`
 - `api/service_bridge.py`
 
 현재 구현:
@@ -201,8 +201,8 @@
 
 목표:
 
-- 기존 `Dockerfile.api`의 HTTP entrypoint
-- 기존 `Dockerfile.inference`의 시스템 패키지와 inference dependency
+- 기존 `Dockerfile`의 `api` 대상의 HTTP entrypoint
+- 기존 `Dockerfile`의 `inference` 대상의 시스템 패키지와 inference dependency
 
 를 합친 새 이미지를 만든다.
 
