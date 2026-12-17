@@ -386,3 +386,13 @@ def test_get_usage_job_is_scoped_to_the_authenticated_user(sqlite_session_factor
     with sqlite_session_factory() as session:
         users = session.scalars(select(User)).all()
         assert len(users) == 2
+
+
+def test_page_pipeline_has_one_hold(sqlite_session_factory: sessionmaker) -> None:
+    client = _build_test_client(sqlite_session_factory)
+    headers = _session_headers(_login(client, "user@example.com")["session_key"])
+    payload = dict(idempotency_key="page", operation_kind="pipeline", request_ref="page", estimated_units=45)
+    job = client.post("/usage/jobs", json=payload, headers=headers)
+    assert job.status_code == 200
+    assert job.json()["reserved_units"] == 45
+    assert client.post("/usage/jobs", json=payload, headers=headers).json()["job_id"] == job.json()["job_id"]
