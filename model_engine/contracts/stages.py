@@ -34,8 +34,6 @@ class StageRuntimeContext:
     session_provider_secrets: dict[str, str] = field(default_factory=dict)
     metadata: dict[str, object] = field(default_factory=dict)
     service_session_key: Optional[str] = None
-    service_base_url: Optional[str] = None
-    service_request_ref: Optional[str] = None
 
 
 @dataclass

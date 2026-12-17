@@ -14,19 +14,13 @@ from unittest.mock import patch
 
 from PIL import Image
 
-import model_engine.api.jobs as jobs_module
-from model_engine.api.jobs import (
-    JobExecutionRequest,
-    JobExecutionResult,
-    JobExecutor,
-    ModelJobManager,
-    ModelJobStatus,
-    OrchestratedJobExecutor,
-    PlaceholderJobExecutor,
-    UploadedBinaryPart,
-    submission_from_api_payload,
-    submission_from_multipart_payload,
-)
+import model_engine.api.operations as jobs_module
+from model_engine.tests.job_fakes import PlaceholderJobExecutor
+from model_engine.api.job_types import JobExecutionRequest, JobExecutionResult, JobExecutor, ModelJobStatus
+from model_engine.api.jobs import ModelJobManager
+from model_engine.api.operations import OrchestratedJobExecutor
+from model_engine.api.artifact_io import UploadedBinaryPart
+from model_engine.api.submissions import submission_from_api_payload
 from model_engine.contracts.artifacts import ArtifactDescriptor
 from model_engine.contracts.document_ir import DocumentIR, TextBlock
 from model_engine.contracts.stages import (
@@ -52,7 +46,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
             executor = OrchestratedJobExecutor()
 
             with patch(
-                "model_engine.api.jobs._build_operation_stages",
+                "model_engine.api.operations._build_operation_stages",
                 return_value=[_RecordingInputArtifactStage()],
             ):
                 first = executor.execute(
@@ -220,7 +214,9 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
 
         self.assertEqual(202, status_code)
         record = manager._jobs_by_id[response["job_id"]]
-        self.assertEqual("demo-session", record.runtime_context.service_session_key)
+        manager.close()
+        self.assertIsNone(record.runtime_context.service_session_key)
+        self.assertEqual("Bearer demo-session", service_client.calls[-1]["authorization"])
         self.assertEqual("Bearer demo-session", service_client.calls[0]["authorization"])
 
     def test_multipart_submission_materializes_primary_bitmap_and_updates_fingerprint(self) -> None:
@@ -233,7 +229,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
                 "uri": "upload://primary_bitmap",
             }
         }
-        first = submission_from_multipart_payload(
+        first = submission_from_api_payload(
             _payload_object(payload),
             primary_bitmap=UploadedBinaryPart(
                 part_name="primary_bitmap",
@@ -242,7 +238,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
                 content=b"first-image",
             ),
         )
-        second = submission_from_multipart_payload(
+        second = submission_from_api_payload(
             _payload_object(payload),
             primary_bitmap=UploadedBinaryPart(
                 part_name="primary_bitmap",
@@ -252,6 +248,8 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
             ),
         )
 
+        self.addCleanup(first.upload.cleanup)
+        self.addCleanup(second.upload.cleanup)
         first_artifact = first.artifacts["artifact://input/primary_bitmap"]
         self.assertTrue(first_artifact.uri.startswith("file://"))
         self.assertEqual(
@@ -269,6 +267,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
             _payload_object(_job_payload(operation_kind="detect", mode="local"))
         )
 
+        self.addCleanup(manager.close)
         _, response = manager.create_job(submission)
         detail = _wait_for_terminal_job(manager, response["job_id"])
 
@@ -283,6 +282,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
             _payload_object(_job_payload(operation_kind="detect", mode="local"))
         )
 
+        self.addCleanup(manager.close)
         _, response = manager.create_job(submission)
         detail = _wait_for_terminal_job(manager, response["job_id"])
 
@@ -302,6 +302,7 @@ class OrchestratedJobExecutorTests(unittest.TestCase):
         )
 
         with self.assertLogs("model_engine.api.jobs", level="ERROR") as captured:
+            self.addCleanup(manager.close)
             _, response = manager.create_job(submission)
             detail = _wait_for_terminal_job(manager, response["job_id"])
 

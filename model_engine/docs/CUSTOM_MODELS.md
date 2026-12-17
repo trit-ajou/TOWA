@@ -393,7 +393,7 @@ docker compose -f docker-compose.inference.yml run --rm inpaint-sample
 
 Compose 파일은 아래를 자동으로 처리한다.
 
-- `Dockerfile.inference` 빌드
+- `Dockerfile`의 `inference` 대상 빌드
 - `model_engine/.runtime -> /workspace_out` 마운트
 - `model_engine/.cache/models -> /cache/models` 마운트
 - 샘플 이미지 경로와 workspace 경로 전달
@@ -401,7 +401,7 @@ Compose 파일은 아래를 자동으로 처리한다.
 
 주의:
 
-- 현재 `Dockerfile.inference`는 CRAFT 호환성을 위해 Python 3.10을 사용한다.
+- 현재 `Dockerfile`의 `inference` 대상는 CRAFT 호환성을 위해 Python 3.10을 사용한다.
 - `craft-text-detector` 계열이 Python 3.11에서 `numpy==1.21.2` 의존성 때문에 실패할 수 있어서, CRAFT 실행은 compose/inference 이미지 기준으로 맞춰두었다.
 - OpenCV 런타임 때문에 `libGL.so.1`이 필요하므로, 로컬이 아니라 inference 이미지 안에서 실행하는 것을 기준으로 본다.
 - CRAFT/OpenCV 조합은 현재 NumPy 2.x와 ABI 충돌이 날 수 있어서 inference 의존성은 `numpy<2`로 고정했다.

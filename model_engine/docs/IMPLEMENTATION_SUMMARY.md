@@ -106,29 +106,9 @@
 - inpaint sample
   - `docker compose -f docker-compose.inference.yml run --rm inpaint-sample`
 
-## 6. Placeholder Job API
+## 6. Job API
 
-현재 통신 smoke 목적의 placeholder job API가 추가되어 있다.
-
-- `POST /v1/jobs`
-- `GET /v1/jobs/{job_id}`
-
-의도는 다음과 같다.
-
-- `UI engine`과 실제 HTTP contract를 먼저 맞춘다.
-- 내부 실행부는 placeholder로 두되, 나중에 실제 orchestrator로 교체하기 쉽게 만든다.
-
-현재 구현 포인트:
-
-- `JobExecutor` 인터페이스를 두고 기본 구현은 `PlaceholderJobExecutor`를 사용한다.
-- job 저장소는 in-memory다.
-- lifecycle은 `queued -> running -> succeeded|failed|partial`이다.
-- operation별 placeholder stage는 아래처럼 고정했다.
-  - `detect` -> `text_detection`, `ocr`
-  - `inpaint` -> `text_detection`, `mask_or_erase_planning`, `inpaint`
-  - `translate` -> `translation` (`document.text_blocks`에 선행 detect/OCR 결과가 들어와야 함)
-  - `pipeline` -> 현재 `422 model_validation_error`
-- placeholder 결과는 문서와 artifact shape를 최대한 유지하고, `stage_reports`와 상태 전이만 채운다.
+`ModelJobManager`가 접수와 상태, 사용량, 임시 파일을 관리한다. `api/operations.py`는 개별 검출, 번역, 지우기와 통합 작업을 실행한다. [작업 계약](../../docs/contracts/http-contract.md#operation-mapping)을 참고한다.
 
 ## 7. Service Billing 연동 메모
 

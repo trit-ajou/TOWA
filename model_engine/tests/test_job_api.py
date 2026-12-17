@@ -7,17 +7,16 @@ import unittest
 from fastapi.testclient import TestClient
 
 from model_engine.api.app import create_app
-from model_engine.api.jobs import (
+from model_engine.api.job_types import (
     JobExecutionRequest,
     JobExecutionResult,
     JobExecutor,
-    ModelJobManager,
-    ModelJobStatus,
-    PlaceholderJobExecutor,
-    submission_from_api_payload,
 )
+from model_engine.api.jobs import ModelJobManager
 from model_engine.api.schemas import ModelJobCreateRequest
 from model_engine.api.service_bridge import ServiceEngineHTTPError
+from model_engine.api.submissions import submission_from_api_payload
+from model_engine.tests.job_fakes import PlaceholderJobExecutor
 
 
 class ModelJobAPITests(unittest.TestCase):
@@ -26,7 +25,7 @@ class ModelJobAPITests(unittest.TestCase):
             executor=PlaceholderJobExecutor(sleep_seconds=0.0),
         )
         app = create_app(job_manager=job_manager)
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
         payload = _job_payload(operation_kind="translate", mode="local")
         payload["artifacts"] = {
             "artifact://input/primary_bitmap": {
@@ -48,9 +47,7 @@ class ModelJobAPITests(unittest.TestCase):
         self.assertEqual(202, response.status_code)
         job_id = response.json()["job_id"]
         record = job_manager._jobs_by_id[job_id]
-        self.assertTrue(
-            record.artifacts["artifact://input/primary_bitmap"].uri.startswith("file://")
-        )
+        self.assertTrue(record.artifacts["artifact://input/primary_bitmap"].uri.startswith("file://"))
 
         detail = _wait_for_terminal_job(client, job_id)
         self.assertIn("document_patch", detail)
@@ -74,7 +71,7 @@ class ModelJobAPITests(unittest.TestCase):
             executor=PlaceholderJobExecutor(sleep_seconds=0.0),
         )
         app = create_app(job_manager=job_manager)
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
         payload = _job_payload(operation_kind="translate", mode="local")
         payload["artifacts"] = {}
         payload["document"]["text_blocks"] = [_detected_text_block_payload()]
@@ -98,7 +95,7 @@ class ModelJobAPITests(unittest.TestCase):
                 executor=PlaceholderJobExecutor(sleep_seconds=0.0),
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.post("/v1/jobs", json=_job_payload(operation_kind="detect", mode="local"))
 
@@ -124,7 +121,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.post(
             "/v1/jobs",
@@ -153,7 +150,7 @@ class ModelJobAPITests(unittest.TestCase):
         )
         self.assertEqual(200, saas_detail.status_code)
 
-    def test_saas_job_persists_service_session_key_in_runtime_context(self) -> None:
+    def test_saas_session_is_cleared_after_billing(self) -> None:
         fake_service = _FakeServiceClient()
         manager = ModelJobManager(
             executor=PlaceholderJobExecutor(sleep_seconds=0.0),
@@ -161,9 +158,7 @@ class ModelJobAPITests(unittest.TestCase):
         )
 
         submission = submission_from_api_payload(
-            ModelJobCreateRequest.model_validate(
-                _job_payload(operation_kind="translate", mode="saas")
-            )
+            ModelJobCreateRequest.model_validate(_job_payload(operation_kind="translate", mode="saas"))
         )
         status_code, response = manager.create_job(
             submission,
@@ -172,7 +167,8 @@ class ModelJobAPITests(unittest.TestCase):
 
         self.assertEqual(202, status_code)
         record = manager._jobs_by_id[response["job_id"]]
-        self.assertEqual("demo-session", record.runtime_context.service_session_key)
+        manager.close()
+        self.assertIsNone(record.runtime_context.service_session_key)
 
     def test_detect_jobs_are_mapped_to_mask_usage_for_service_engine(self) -> None:
         fake_service = _FakeServiceClient()
@@ -182,7 +178,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.post(
             "/v1/jobs",
@@ -207,7 +203,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.post(
             "/v1/jobs",
@@ -246,7 +242,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.post(
             "/v1/jobs",
@@ -263,7 +259,7 @@ class ModelJobAPITests(unittest.TestCase):
                 executor=PlaceholderJobExecutor(sleep_seconds=0.0),
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         response = client.options(
             "/v1/jobs",
@@ -284,7 +280,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         created = client.post(
             "/v1/jobs",
@@ -318,7 +314,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
         payload = _job_payload(operation_kind="detect", mode="saas")
         payload["artifacts"] = {
             "artifact://input/primary_bitmap": {
@@ -368,7 +364,7 @@ class ModelJobAPITests(unittest.TestCase):
                 executor=PlaceholderJobExecutor(sleep_seconds=0.0),
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         created = client.post("/v1/jobs", json=_job_payload(operation_kind="detect", mode="local"))
         self.assertEqual(202, created.status_code)
@@ -386,7 +382,7 @@ class ModelJobAPITests(unittest.TestCase):
                 executor=PlaceholderJobExecutor(sleep_seconds=0.0),
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
 
         created = client.post("/v1/jobs", json=_job_payload(operation_kind="detect", mode="local"))
         self.assertEqual(202, created.status_code)
@@ -406,7 +402,7 @@ class ModelJobAPITests(unittest.TestCase):
                 service_client_factory=lambda: fake_service,
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
         payload = _job_payload(operation_kind="detect", mode="saas")
 
         first = client.post(
@@ -430,7 +426,7 @@ class ModelJobAPITests(unittest.TestCase):
                 executor=PlaceholderJobExecutor(sleep_seconds=0.0),
             )
         )
-        client = TestClient(app)
+        client = self.enterContext(TestClient(app))
         first_payload = _job_payload(operation_kind="detect", mode="local")
         second_payload = _job_payload(operation_kind="translate", mode="local")
         second_payload["idempotency_key"] = first_payload["idempotency_key"]

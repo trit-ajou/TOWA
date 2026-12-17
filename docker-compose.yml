@@ -48,7 +48,7 @@ services:
   model-engine:
     build:
       context: ./model_engine
-      dockerfile: Dockerfile.api
+      target: api
     environment:
       APP_ENV: docker
       TOWA_SERVICE_ENGINE_URL: ${TOWA_SERVICE_ENGINE_URL:-http://service-engine:8000}

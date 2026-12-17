@@ -52,7 +52,7 @@
   - 같은 프로세스에서 요청자, 작업 공간, 페이지, 원본 바이트와 검출 설정이 같으면 최근 16개 검출 결과의 좌표를 재사용한다. 작업마다 별도 산출물을 쓰고 `detection_cache_hit`로 재사용 여부를 남긴다. 편집 결과의 잔존 글자는 항상 새로 검출한다.
 - built-in `ocr=manga-ocr`
   - 첫 글자 영역을 처리할 때 모델을 로드하고 이후 페이지에서도 재사용한다. OCR과 CRAFT는 각각 별도의 잠금을 사용한다.
-- 편집기의 ‘한 번에 번역·지우기’는 기존 `detect`와 `inpaint` 요청을 동시에 보낸다. OCR이 끝나면 검출한 블록으로 `translate`를 요청한다. 두 작업이 모두 성공한 뒤 번역 텍스트와 복원 레이어를 함께 적용한다. 개별 작업은 별도로 실행할 수 있다.
+- 편집기의 ‘한 번에 번역·지우기’는 `pipeline` 작업을 하나 만든다. 서버가 원본 검출 결과를 공유하며 OCR과 번역, 마스크 생성과 복원을 두 갈래로 실행한다. 두 결과가 모두 성공해야 편집기에 적용한다.
 - 규칙 기반 `mask_or_erase_planning`
 - built-in `inpaint=nanobanana(Vertex AI 경유)`
 - built-in `translation=OpenAI-compatible`
@@ -75,8 +75,6 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 - 현재 인페인트 상태와 라이브 확인 결과는 `docs/INPAINT_TEXT_REMOVAL_STATUS.md`에 별도 정리했다. provider에는 원본 페이지 1장만 보내고, UI용 `inpainting_layer_bitmap`만 text region mask 주변으로 투명 합성한다.
 - Mindlogic inpaint provider 호출을 prod 기준 Google edit endpoint로 정렬했다. 기본 model은 `imagen-3.0-capability-001`, endpoint는 `/v1/api/google/models/edit-image`, payload는 `reference_images[].reference_image.image_bytes` base64 + `config.edit_mode=EDIT_MODE_DEFAULT`를 사용한다.
 - bitmap-only inpaint 경로의 UI용 `inpainting_layer_bitmap`은 provider full-page output 전체가 아니라 원본과 provider output의 pixel diff overlay만 담는다. provider raw output은 계속 `provider_output_bitmap` artifact로 별도 보존한다.
-- `service_engine` client/errors/models 패키지 추가
-- `ServiceBackedPipelineRunner` 추가
 - `StageRuntimeContext`에 SaaS usage wiring 필드 추가
 - SaaS HTTP job 경로에서 `Authorization` bearer를 `runtime_context.service_session_key`로 정규화해 job context에 저장
 - background usage capture/release가 request-local raw header가 아니라 저장된 `service_session_key` 기준으로 동작하도록 정리
@@ -97,7 +95,7 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 - `GET /v1/jobs/{job_id}` 응답에 `document_patch` 필드 추가
 - UI migration 전환을 위해 legacy JSON create와 full `document` 응답도 임시로 함께 유지
 - 장기 이상형인 `API / Worker` 분리 전에, 현재 단계에서는 `API + Inference` 통합 서빙 컨테이너를 먼저 만들기로 전략을 정리
-- root compose가 띄우는 `Dockerfile.api` 서빙 이미지도 Python 3.10 기반 CRAFT/Manga OCR 추론 의존성을 포함하도록 전환
+- root compose가 띄우는 `Dockerfile`의 `api` 대상 서빙 이미지도 Python 3.10 기반 CRAFT/Manga OCR 추론 의존성을 포함하도록 전환
 - API job 실행 시 `workspace://...` 같은 외부 논리 workspace를 서버 내부 `file://` 실행 workspace로 보정해 stage artifact 저장이 실제 서빙 경로에서도 동작
 - job 생성/시작/완료, background executor 예외, billing finalization 실패, stage 시작/종료/실패를 structured app log로 남기도록 보강
 - 로그 payload는 `job_id`, `pipeline_id`, `operation_kind`, `request_ref`, `stage_name`, `stage_run_id`, `status`, `error_code` 중심으로 남기고 credential/session/token 계열 값은 redaction
@@ -467,39 +465,14 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 
 ### 8. SaaS Usage Wiring
 
-구현 파일:
-
-- `service_engine/client.py`
-- `service_engine/errors.py`
-- `service_engine/models.py`
-- `orchestrator.py`
-- `contracts/stages.py`
-- `ipc/serde.py`
-
-구현 내용:
-
-- `service_engine` error envelope를 내부 예외로 매핑하는 client 계층
-- `StageRuntimeContext.service_session_key`, `service_base_url`, `service_request_ref`
-- 순수 `PipelineOrchestrator` 위에 얹는 `ServiceBackedPipelineRunner`
-- SaaS 실행 시 `POST /usage/jobs` -> pipeline 실행 -> `capture` 또는 `release`
-- release 사유를 마지막 실패 stage 기준으로 정리하는 기본 매핑
-- SaaS HTTP job 생성 시 raw bearer에서 session token 본문을 추출해 `runtime_context.service_session_key`에 저장
-- background usage hold/capture/release는 저장된 `service_session_key`로 authenticated path를 재구성해 service 호출
-
-비고:
-
-- 현재 `text_detection` 계열 실행은 service usage enum 호환을 위해 `mask`로 매핑한다.
-- 기존 `/v1/jobs` API 브리지는 유지하고, core orchestrator wiring을 별도로 닫았다.
-- 현재 cloud 경로에는 두 세션 입력 형태가 공존한다.
-  - HTTP API 경로: raw `Authorization` 헤더 입력 -> 내부에서 `service_session_key`로 정규화
-  - direct runner 경로: `service_session_key`를 runtime context에 직접 주입
+`api/jobs.py`의 작업 관리자가 `api/service_bridge.py`를 통해 사용량을 예약하고 성공 시 확정하거나 실패 시 해제한다. 세션 키는 모델 단계에 전달하지 않는다. 작업이 끝나면 개인 키와 세션 키를 지운다. [HTTP 계약](../../docs/contracts/http-contract.md#operation-mapping)에 작업별 동작을 정리했다.
 
 ### 9. Container Bootstrap
 
 구현 파일:
 
 - `Dockerfile`
-- `Dockerfile.inference`
+- `Dockerfile`의 `inference` 대상
 - `docker-compose.inference.yml`
 - `.dockerignore`
 - `requirements-base.txt`
@@ -522,8 +495,8 @@ README 기준서는 현재 코드와 동기화해 유지 중이다. 특히 stage
 비고:
 
 - `Dockerfile`은 contract test와 개발용 기본 이미지다.
-- `Dockerfile.inference`는 CRAFT 같은 로컬 모델 의존성을 담는 추론용 이미지다.
-- 현재 `Dockerfile.inference`는 CRAFT 의존성 호환성 때문에 Python 3.10을 사용한다.
+- `Dockerfile`의 `inference` 대상는 CRAFT 같은 로컬 모델 의존성을 담는 추론용 이미지다.
+- 현재 `Dockerfile`의 `inference` 대상는 CRAFT 의존성 호환성 때문에 Python 3.10을 사용한다.
 - OpenCV/CRAFT 런타임을 위해 `libGL.so.1` system package를 포함한다.
 - CRAFT/OpenCV ABI 충돌을 피하기 위해 inference 의존성은 `numpy<2`로 고정했다.
 - CRAFT 런타임의 `cv2.dnn.DictValue` 충돌을 피하기 위해 OpenCV는 `opencv-python==4.7.0.72`로 고정했다.

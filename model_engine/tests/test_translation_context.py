@@ -53,7 +53,8 @@ class TranslationContextTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from model_engine.api.jobs import ModelJobStatus, OrchestratedJobExecutor
+        from model_engine.api.job_types import ModelJobStatus
+        from model_engine.api.operations import OrchestratedJobExecutor
         from model_engine.tests.test_job_executor import _job_request
 
         with tempfile.TemporaryDirectory() as folder:

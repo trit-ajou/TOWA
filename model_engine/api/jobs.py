@@ -1,286 +1,65 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
-from enum import Enum
 import hashlib
-import json
 import logging
-import os
-from pathlib import Path
-from threading import Lock, Thread
 import time
-from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import urlparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Lock
+from typing import Any, Callable
 from uuid import uuid4
 
-from .artifact_io import (
-    JobArtifactDownload,
-    UploadedBinaryPart,
-    UnsupportedArtifactUriError,
-    artifact_descriptor_to_api_data,
-    artifact_descriptors_from_api_payload,
-    file_artifact_path,
-)
-from ..config.runtime_config import load_runtime_config
-from ..builtin_models import (
-    CRAFT_TEXT_DETECTION_MODEL_ID,
-    MANGA_OCR_MODEL_ID,
-    register_craft_text_detection_model,
-    register_inpaint_model,
-    register_manga_ocr_model,
-    register_translation_model,
-)
-from ..contracts.artifacts import ArtifactDescriptor
-from ..contracts.document_ir import DocumentIR
-from ..contracts.models import StageKind
-from ..contracts.patches import PatchOperation
 from ..contracts.stages import (
     ExecutionMode,
-    StageReport,
-    StageRequest,
-    StageResponse,
     StageRuntimeContext,
-    StageStatus,
 )
-from ..ipc.serde import document_from_data, document_to_data, patch_to_data, stage_report_to_data
 from ..credentials.policy import is_personal_saas, personal_provider
-from ..providers import BUILTIN_PROVIDERS
+from ..ipc.serde import (
+    document_to_data,
+    patch_to_data,
+    stage_report_to_data,
+)
 from ..logging_utils import log_event, log_exception
-from ..models import ModelRegistry
-from ..orchestrator import PipelineOrchestrator
-from ..stages import AdapterBackedStage, Stage, run_mask_or_erase_planning
-from .provider_routing import inpaint_route, translation_route
+from ..providers import BUILTIN_PROVIDERS
+from .artifact_io import (
+    artifact_descriptor_to_api_data,
+    artifact_download,
+    runtime_context_for_job_execution,
+)
+from .job_types import (
+    TERMINAL_JOB_STATUSES,
+    JobExecutionRequest,
+    JobExecutionResult,
+    JobExecutor,
+    JobSubmission,
+    ModelJobError,
+    ModelJobRecord,
+    ModelJobStatus,
+    error_payload,
+)
+from .operations import OrchestratedJobExecutor
 from .service_bridge import (
     ServiceEngineBridgeClient,
     ServiceEngineHTTPError,
     ServiceEngineUnavailableError,
 )
 
-if TYPE_CHECKING:
-    from .schemas import ModelJobCreateRequest
-
 logger = logging.getLogger(__name__)
-RUNTIME_CONFIG = load_runtime_config()
 
 
-class ModelJobStatus(str, Enum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-    PARTIAL = "partial"
-
-
-TERMINAL_JOB_STATUSES = frozenset(
-    {
-        ModelJobStatus.SUCCEEDED,
-        ModelJobStatus.FAILED,
-        ModelJobStatus.PARTIAL,
-    }
-)
-SUPPORTED_OPERATIONS = frozenset({"detect", "inpaint", "translate"})
+SUPPORTED_OPERATIONS = frozenset({"detect", "inpaint", "translate", "pipeline"})
 USAGE_ESTIMATE_UNITS = {
     "detect": 5,
     "inpaint": 20,
     "translate": 20,
 }
+USAGE_ESTIMATE_UNITS["pipeline"] = sum(USAGE_ESTIMATE_UNITS[k] for k in ("detect", "translate", "inpaint"))
 SERVICE_USAGE_OPERATION_KIND = {
+    "pipeline": "pipeline",
     "detect": "mask",
     "inpaint": "inpaint",
     "translate": "translate",
 }
-OPERATION_STAGE_NAMES = {
-    "detect": ["text_detection", "ocr"],
-    "inpaint": ["text_detection", "mask_or_erase_planning", "inpaint"],
-    "translate": ["translation"],
-}
-OPERATION_META_KEYS = {
-    "detect": "text_detection",
-    "inpaint": "inpaint",
-    "translate": "translation",
-}
-
-
-@dataclass
-class ModelJobError(Exception):
-    status_code: int
-    code: str
-    message: str
-    retryable: bool = False
-    details: dict[str, Any] | None = None
-
-
-@dataclass
-class JobSubmission:
-    schema_version: str
-    idempotency_key: str
-    operation_kind: str
-    request_ref: str
-    request_fingerprint: str
-    document: DocumentIR
-    artifacts: dict[str, ArtifactDescriptor]
-    runtime_context: StageRuntimeContext
-
-
-@dataclass
-class JobExecutionRequest:
-    job_id: str
-    pipeline_id: str
-    schema_version: str
-    operation_kind: str
-    request_ref: str
-    document: DocumentIR
-    artifacts: dict[str, ArtifactDescriptor]
-    runtime_context: StageRuntimeContext
-
-
-@dataclass
-class JobExecutionResult:
-    status: ModelJobStatus
-    document: DocumentIR
-    artifacts: dict[str, ArtifactDescriptor]
-    document_patch: list[PatchOperation] = field(default_factory=list)
-    stage_reports: list[StageReport] = field(default_factory=list)
-    error: dict[str, Any] | None = None
-
-
-@dataclass
-class ModelJobRecord:
-    job_id: str
-    pipeline_id: str
-    owner_scope: str
-    idempotency_key: str
-    request_fingerprint: str
-    schema_version: str
-    operation_kind: str
-    request_ref: str
-    document: DocumentIR
-    artifacts: dict[str, ArtifactDescriptor]
-    runtime_context: StageRuntimeContext
-    status: ModelJobStatus = ModelJobStatus.QUEUED
-    document_patch: list[PatchOperation] = field(default_factory=list)
-    stage_reports: list[StageReport] = field(default_factory=list)
-    error: dict[str, Any] | None = None
-    usage_job_id: str | None = None
-
-
-class JobExecutor(ABC):
-    @abstractmethod
-    def execute(self, request: JobExecutionRequest) -> JobExecutionResult:
-        raise NotImplementedError
-
-
-class PlaceholderJobExecutor(JobExecutor):
-    def __init__(self, *, sleep_seconds: float = 0.05) -> None:
-        self._sleep_seconds = sleep_seconds
-
-    def execute(self, request: JobExecutionRequest) -> JobExecutionResult:
-        active_document = request.document.clone()
-        stage_reports: list[StageReport] = []
-        stage_names = OPERATION_STAGE_NAMES[request.operation_kind]
-
-        for index, stage_name in enumerate(stage_names, start=1):
-            if self._sleep_seconds:
-                time.sleep(self._sleep_seconds)
-            started_at = datetime.now(timezone.utc)
-            finished_at = datetime.now(timezone.utc)
-            stage_reports.append(
-                StageReport(
-                    stage_name=stage_name,
-                    stage_run_id=f"{request.pipeline_id}:{stage_name}:{index}",
-                    status=StageStatus.SUCCEEDED,
-                    metrics={
-                        "executor": "placeholder",
-                        "operation_kind": request.operation_kind,
-                        "request_ref": request.request_ref,
-                    },
-                    started_at=started_at,
-                    finished_at=finished_at,
-                )
-            )
-
-        active_document.stage_meta[OPERATION_META_KEYS[request.operation_kind]] = {
-            "status": "done",
-            "executor": "placeholder",
-            "job_id": request.job_id,
-            "pipeline_id": request.pipeline_id,
-            "stage_count": len(stage_reports),
-        }
-        document_patch = [
-            PatchOperation(
-                op="set_stage_meta",
-                payload={
-                    "key": OPERATION_META_KEYS[request.operation_kind],
-                    "value": dict(active_document.stage_meta[OPERATION_META_KEYS[request.operation_kind]]),
-                },
-            )
-        ]
-
-        return JobExecutionResult(
-            status=ModelJobStatus.SUCCEEDED,
-            document=active_document,
-            artifacts=dict(request.artifacts),
-            document_patch=document_patch,
-            stage_reports=stage_reports,
-        )
-
-
-class OrchestratedJobExecutor(JobExecutor):
-    def __init__(
-        self,
-        *,
-        registry: ModelRegistry | None = None,
-        orchestrator: PipelineOrchestrator | None = None,
-    ) -> None:
-        self._registry = registry or _build_builtin_registry()
-        self._orchestrator = orchestrator
-
-    def execute(self, request: JobExecutionRequest) -> JobExecutionResult:
-        stages = _build_operation_stages(request, registry=self._registry)
-        orchestrator = self._orchestrator or PipelineOrchestrator()
-        result = orchestrator.run(
-            document=request.document,
-            stages=stages,
-            runtime_context=request.runtime_context,
-            initial_artifacts=request.artifacts,
-            job_id=request.job_id,
-            pipeline_id=request.pipeline_id,
-        )
-        return JobExecutionResult(
-            status=_job_status_from_stage_status(result.status),
-            document=result.document,
-            artifacts=result.artifacts,
-            document_patch=list(result.applied_patches),
-            stage_reports=result.stage_reports,
-            error=_error_from_stage_reports(result.stage_reports),
-        )
-
-
-class FunctionStage(Stage):
-    """Wrap deterministic planner handlers so API jobs can compose them with model stages."""
-
-    def __init__(
-        self,
-        stage_name: str,
-        handler: Callable[[StageRequest], StageResponse],
-        *,
-        config: dict[str, object] | None = None,
-    ) -> None:
-        self._stage_name = stage_name
-        self._handler = handler
-        self._config = dict(config or {})
-
-    @property
-    def stage_name(self) -> str:
-        return self._stage_name
-
-    def stage_config(self) -> dict[str, object]:
-        return dict(self._config)
-
-    def run(self, request: StageRequest) -> StageResponse:
-        return self._handler(request)
 
 
 class ModelJobManager:
@@ -289,10 +68,18 @@ class ModelJobManager:
         *,
         executor: JobExecutor | None = None,
         service_client_factory: Callable[[], ServiceEngineBridgeClient] | None = None,
+        max_workers: int = 4,
+        retention_seconds: float = 3600,
     ) -> None:
         self._executor = executor or OrchestratedJobExecutor()
         self._service_client_factory = service_client_factory
         self._lock = Lock()
+        self._admission = Lock()
+        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="page-job")
+        self._retention = retention_seconds
+        # Bound pending requests as well as execution. Reject overflow before placing a hold.
+        self._capacity = max_workers * 4
+        self._closed = False
         self._jobs_by_id: dict[str, ModelJobRecord] = {}
         self._job_ids_by_idempotency: dict[tuple[str, str], str] = {}
 
@@ -302,29 +89,31 @@ class ModelJobManager:
         *,
         authorization: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
+        # Admission serializes duplicate checks and billing, without blocking polls or completion.
+        with self._admission:
+            try:
+                if self._closed:
+                    raise ModelJobError(503, "manager_closed", "Job processing has stopped", retryable=True)
+                return self._accept(submission, authorization)
+            finally:
+                # Only accepted jobs take ownership of their upload.
+                if submission.upload is not None:
+                    submission.upload.cleanup()
+
+    def _accept(self, submission: JobSubmission, authorization: str | None):
         self._validate_submission(submission, authorization=authorization)
         submission = self._normalized_submission(submission, authorization=authorization)
         owner_scope = self._owner_scope(submission, authorization=authorization)
         idempotency_scope = (owner_scope, submission.idempotency_key)
-
         with self._lock:
             existing_id = self._job_ids_by_idempotency.get(idempotency_scope)
             if existing_id is not None:
                 existing = self._jobs_by_id[existing_id]
                 self._assert_matching_idempotent_replay(existing, submission)
-                status_code = 200 if existing.status in TERMINAL_JOB_STATUSES else 202
-                log_event(
-                    logger,
-                    logging.INFO,
-                    "model_job_idempotent_replay",
-                    job_id=existing.job_id,
-                    pipeline_id=existing.pipeline_id,
-                    status=existing.status.value,
-                    operation_kind=existing.operation_kind,
-                    request_ref=existing.request_ref,
-                    status_code=status_code,
-                )
-                return status_code, self._create_response(existing)
+                code = 200 if existing.status in TERMINAL_JOB_STATUSES else 202
+                return code, self._create_response(existing)
+            if sum(r.expires_at is None for r in self._jobs_by_id.values()) >= self._capacity:
+                raise ModelJobError(429, "job_queue_full", "Job queue is full", retryable=True)
 
         usage_job_id = self._authorize_usage_hold(submission)
         record = ModelJobRecord(
@@ -340,26 +129,10 @@ class ModelJobManager:
             artifacts=submission.artifacts,
             runtime_context=submission.runtime_context,
             usage_job_id=usage_job_id,
+            upload=submission.upload,
         )
-
+        submission.upload = None
         with self._lock:
-            existing_id = self._job_ids_by_idempotency.get(idempotency_scope)
-            if existing_id is not None:
-                existing = self._jobs_by_id[existing_id]
-                self._assert_matching_idempotent_replay(existing, submission)
-                status_code = 200 if existing.status in TERMINAL_JOB_STATUSES else 202
-                log_event(
-                    logger,
-                    logging.INFO,
-                    "model_job_idempotent_replay",
-                    job_id=existing.job_id,
-                    pipeline_id=existing.pipeline_id,
-                    status=existing.status.value,
-                    operation_kind=existing.operation_kind,
-                    request_ref=existing.request_ref,
-                    status_code=status_code,
-                )
-                return status_code, self._create_response(existing)
             self._jobs_by_id[record.job_id] = record
             self._job_ids_by_idempotency[idempotency_scope] = record.job_id
             create_response = self._create_response(record)
@@ -375,12 +148,34 @@ class ModelJobManager:
             mode=record.runtime_context.mode.value,
             usage_job_id=record.usage_job_id,
         )
-        Thread(
-            target=self._run_job,
-            args=(record.job_id,),
-            daemon=True,
-        ).start()
+        self._pool.submit(self._run_job, record.job_id)
         return 202, create_response
+
+    def reap(self, *, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            expired = [
+                r
+                for r in self._jobs_by_id.values()
+                if r.expires_at is not None and r.expires_at <= now and not r.downloads
+            ]
+            for record in expired:
+                del self._jobs_by_id[record.job_id]
+                del self._job_ids_by_idempotency[record.owner_scope, record.idempotency_key]
+        for record in expired:
+            # Never derive deletion targets from a client-provided URI.
+            for directory in (record.upload, record.workspace):
+                if directory:
+                    try:
+                        directory.cleanup()
+                    except OSError:
+                        logger.exception("job_cleanup_failed job_id=%s", record.job_id)
+
+    def close(self) -> None:
+        with self._admission:
+            self._closed = True
+        self._pool.shutdown(wait=True)
+        self.reap(now=float("inf"))
 
     def get_job(self, job_id: str, *, authorization: str | None = None) -> dict[str, Any]:
         with self._lock:
@@ -394,13 +189,14 @@ class ModelJobManager:
             self._assert_job_read_access(record, authorization=authorization)
             return self._detail_response(record)
 
-    def get_artifact(
+    @contextmanager
+    def download(
         self,
         job_id: str,
         *,
         artifact_ref: str,
         authorization: str | None = None,
-    ) -> JobArtifactDownload:
+    ):
         with self._lock:
             record = self._jobs_by_id.get(job_id)
             if record is None:
@@ -419,23 +215,12 @@ class ModelJobManager:
                     details={"artifact_ref": artifact_ref},
                 )
 
+            record.downloads += 1
         try:
-            artifact_path = file_artifact_path(descriptor)
-        except UnsupportedArtifactUriError as exc:
-            raise ModelJobError(
-                status_code=422,
-                code="model_artifact_unsupported_uri",
-                message=exc.message,
-                details={"artifact_ref": exc.artifact_ref, "uri": exc.uri},
-            ) from exc
-        if not artifact_path.is_file():
-            raise ModelJobError(
-                status_code=404,
-                code="model_artifact_not_found",
-                message=f"Artifact binary does not exist for ref: {artifact_ref}",
-                details={"artifact_ref": artifact_ref},
-            )
-        return JobArtifactDownload(descriptor=descriptor, path=artifact_path)
+            yield artifact_download(descriptor, artifact_ref)
+        finally:
+            with self._lock:
+                record.downloads -= 1
 
     def _run_job(self, job_id: str) -> None:
         with self._lock:
@@ -453,18 +238,18 @@ class ModelJobManager:
             mode=record.runtime_context.mode.value,
             usage_job_id=record.usage_job_id,
         )
-        request = JobExecutionRequest(
-            job_id=record.job_id,
-            pipeline_id=record.pipeline_id,
-            schema_version=record.schema_version,
-            operation_kind=record.operation_kind,
-            request_ref=record.request_ref,
-            document=record.document.clone(),
-            artifacts=dict(record.artifacts),
-            runtime_context=_runtime_context_for_job_execution(record),
-        )
-
         try:
+            request = JobExecutionRequest(
+                job_id=record.job_id,
+                pipeline_id=record.pipeline_id,
+                schema_version=record.schema_version,
+                operation_kind=record.operation_kind,
+                request_ref=record.request_ref,
+                document=record.document.clone(),
+                artifacts=dict(record.artifacts),
+                runtime_context=runtime_context_for_job_execution(record),
+            )
+
             result = self._executor.execute(request)
         except Exception as exc:  # pragma: no cover - defensive path exercised in tests via custom executor
             log_exception(
@@ -481,17 +266,18 @@ class ModelJobManager:
                 document=record.document.clone(),
                 artifacts=dict(record.artifacts),
                 document_patch=[],
-                error=_error_payload(
+                error=error_payload(
                     code="model_stage_failed",
                     message=str(exc),
                     details={"operation_kind": record.operation_kind},
                 ),
             )
 
-        billing_error = self._finalize_billing(
-            record=record,
-            result=result,
-        )
+        try:
+            billing_error = self._finalize_billing(record=record, result=result)
+        except Exception:
+            logger.exception("billing_finalization_failed job_id=%s", job_id)
+            billing_error = error_payload(code="billing_sync_failed", message="Billing finalization failed")
         if billing_error is not None:
             log_event(
                 logger,
@@ -509,6 +295,9 @@ class ModelJobManager:
 
         with self._lock:
             stored = self._jobs_by_id[job_id]
+            stored.runtime_context.service_session_key = None
+            stored.runtime_context.session_provider_secrets.clear()
+            stored.expires_at = time.monotonic() + self._retention
             stored.status = result.status
             stored.document = result.document
             stored.artifacts = result.artifacts
@@ -559,7 +348,7 @@ class ModelJobManager:
                     authorization=authorization,
                 )
         except ServiceEngineHTTPError as exc:
-            return _error_payload(
+            return error_payload(
                 code="billing_sync_failed",
                 message="service engine billing finalization failed",
                 retryable=exc.status_code >= 500,
@@ -569,7 +358,7 @@ class ModelJobManager:
                 },
             )
         except ServiceEngineUnavailableError as exc:
-            return _error_payload(
+            return error_payload(
                 code="service_engine_unreachable",
                 message=str(exc),
                 retryable=True,
@@ -751,100 +540,6 @@ class ModelJobManager:
         }
 
 
-def submission_from_api_payload(payload: "ModelJobCreateRequest") -> JobSubmission:
-    runtime_context = runtime_context_from_api_data(payload.runtime_context)
-    normalized_artifacts = artifact_descriptors_from_api_payload(payload.artifacts)
-    return JobSubmission(
-        schema_version=payload.schema_version,
-        idempotency_key=payload.idempotency_key,
-        operation_kind=payload.operation_kind,
-        request_ref=payload.request_ref,
-        request_fingerprint=_request_fingerprint(
-            {
-                "schema_version": payload.schema_version,
-                "operation_kind": payload.operation_kind,
-                "request_ref": payload.request_ref,
-                "document": payload.document,
-                "artifacts": payload.artifacts,
-                "runtime_context": payload.runtime_context,
-            }
-        ),
-        document=document_from_data(payload.document),
-        artifacts=normalized_artifacts,
-        runtime_context=runtime_context,
-    )
-
-
-def submission_from_multipart_payload(
-    payload: "ModelJobCreateRequest",
-    *,
-    primary_bitmap: UploadedBinaryPart,
-) -> JobSubmission:
-    runtime_context = runtime_context_from_api_data(payload.runtime_context)
-    upload_checksum = f"sha256:{hashlib.sha256(primary_bitmap.content).hexdigest()}"
-    normalized_artifacts = artifact_descriptors_from_api_payload(
-        payload.artifacts,
-        primary_bitmap=primary_bitmap,
-        primary_bitmap_checksum=upload_checksum,
-    )
-    return JobSubmission(
-        schema_version=payload.schema_version,
-        idempotency_key=payload.idempotency_key,
-        operation_kind=payload.operation_kind,
-        request_ref=payload.request_ref,
-        request_fingerprint=_request_fingerprint(
-            {
-                "schema_version": payload.schema_version,
-                "operation_kind": payload.operation_kind,
-                "request_ref": payload.request_ref,
-                "document": payload.document,
-                "artifacts": payload.artifacts,
-                "runtime_context": payload.runtime_context,
-                "uploads": {
-                    "primary_bitmap": {
-                        "sha256": upload_checksum,
-                        "media_type": primary_bitmap.media_type,
-                    }
-                },
-            }
-        ),
-        document=document_from_data(payload.document),
-        artifacts=normalized_artifacts,
-        runtime_context=runtime_context,
-    )
-
-
-def runtime_context_from_api_data(payload: dict[str, Any]) -> StageRuntimeContext:
-    return StageRuntimeContext(
-        mode=ExecutionMode(payload["mode"]),
-        workspace_uri=str(payload["workspace_uri"]),
-        requested_by=payload.get("requested_by"),
-        cancellation_token=payload.get("cancellation_token"),
-        target_regions=list(payload.get("target_regions", [])),
-        selected_layer_ids=list(payload.get("selected_layer_ids", [])),
-        session_provider_secrets=dict(payload.get("session_provider_secrets", {})),
-        metadata=dict(payload.get("metadata", {})),
-        service_session_key=payload.get("service_session_key"),
-        service_base_url=payload.get("service_base_url"),
-        service_request_ref=payload.get("service_request_ref"),
-    )
-
-
-def _error_payload(
-    *,
-    code: str,
-    message: str,
-    retryable: bool = False,
-    details: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    return {
-        "code": code,
-        "message": message,
-        "retryable": retryable,
-        "details": details,
-    }
-
-
 def _merge_error_payload(
     primary: dict[str, Any] | None,
     secondary: dict[str, Any],
@@ -859,11 +554,6 @@ def _merge_error_payload(
         "retryable": bool(primary.get("retryable", False)),
         "details": details,
     }
-
-
-def _request_fingerprint(payload: dict[str, Any]) -> str:
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _saas_owner_scope(authorization: str) -> str:
@@ -895,178 +585,3 @@ def _service_authorization(runtime_context: StageRuntimeContext) -> str:
     if not session_key:
         raise ValueError("runtime_context.service_session_key is required for saas mode")
     return f"Bearer {session_key}"
-
-
-def _runtime_context_for_job_execution(record: ModelJobRecord) -> StageRuntimeContext:
-    parsed = urlparse(record.runtime_context.workspace_uri)
-    if parsed.scheme == "file":
-        return record.runtime_context
-
-    workspace_path = _server_job_workspace_path(record.job_id)
-    metadata = dict(record.runtime_context.metadata)
-    metadata.setdefault("client_workspace_uri", record.runtime_context.workspace_uri)
-    return replace(
-        record.runtime_context,
-        workspace_uri=workspace_path.as_uri(),
-        metadata=metadata,
-    )
-
-
-def _server_job_workspace_path(job_id: str) -> Path:
-    root = Path(os.environ.get("TOWA_MODEL_ENGINE_WORKSPACE_ROOT", "/tmp/towa_model_engine/workspaces"))
-    path = root / job_id
-    path.mkdir(parents=True, exist_ok=True)
-    return path.resolve()
-
-
-def _build_builtin_registry() -> ModelRegistry:
-    registry = ModelRegistry()
-    register_craft_text_detection_model(registry)
-    register_manga_ocr_model(registry)
-    register_inpaint_model(registry)
-    register_translation_model(registry)
-    return registry
-
-
-def _build_operation_stages(
-    request: JobExecutionRequest,
-    *,
-    registry: ModelRegistry,
-) -> list[Stage]:
-    if request.operation_kind == "detect":
-        input_artifact_ref = _resolve_primary_bitmap_artifact_ref(request.artifacts)
-        common_detection_config = _common_detection_config(input_artifact_ref)
-        return [
-            AdapterBackedStage(
-                "text_detection",
-                stage_kind=StageKind.TEXT_DETECTION,
-                registry=registry,
-                preferred_model_id=CRAFT_TEXT_DETECTION_MODEL_ID,
-                config=common_detection_config,
-            ),
-            AdapterBackedStage(
-                "ocr",
-                stage_kind=StageKind.OCR,
-                registry=registry,
-                preferred_model_id=MANGA_OCR_MODEL_ID,
-                config=_manga_ocr_stage_config(input_artifact_ref),
-            ),
-        ]
-
-    if request.operation_kind == "translate":
-        route = translation_route(request.runtime_context, runtime_config=RUNTIME_CONFIG)
-        return [
-            AdapterBackedStage(
-                "translation",
-                stage_kind=StageKind.TRANSLATION,
-                registry=registry,
-                preferred_model_id=route.model_id,
-                config={
-                    **route.config,
-                    "source_language": "Japanese",
-                    "target_language": "Korean",
-                },
-            ),
-        ]
-
-    if request.operation_kind == "inpaint":
-        route = inpaint_route(request.runtime_context, runtime_config=RUNTIME_CONFIG)
-        input_artifact_ref = _resolve_primary_bitmap_artifact_ref(request.artifacts)
-        common_detection_config = _common_detection_config(input_artifact_ref)
-        return [
-            AdapterBackedStage(
-                "text_detection",
-                stage_kind=StageKind.TEXT_DETECTION,
-                registry=registry,
-                preferred_model_id=CRAFT_TEXT_DETECTION_MODEL_ID,
-                config=common_detection_config,
-            ),
-            FunctionStage(
-                "mask_or_erase_planning",
-                run_mask_or_erase_planning,
-                config={
-                    "input_artifact_ref": input_artifact_ref,
-                    "padding": 12,
-                    "target_layer_id": "layer_inpainting",
-                },
-            ),
-            AdapterBackedStage(
-                "inpaint",
-                stage_kind=StageKind.INPAINT,
-                registry=registry,
-                preferred_model_id=route.model_id,
-                config={
-                    "input_artifact_ref": input_artifact_ref,
-                    "target_layer_id": "layer_inpainting",
-                    "output_mask_mode": "mask_artifact",
-                    "output_mask_dilate_radius": 2,
-                    **route.config,
-                },
-            ),
-        ]
-
-    raise ValueError(f"Unsupported operation_kind: {request.operation_kind}")
-
-
-def _common_detection_config(input_artifact_ref: str) -> dict[str, object]:
-    return {
-        "input_artifact_ref": input_artifact_ref,
-        "text_threshold": 0.7,
-        "link_threshold": 0.4,
-        "low_text": 0.4,
-    }
-
-
-def _manga_ocr_stage_config(input_artifact_ref: str) -> dict[str, object]:
-    return {
-        "input_artifact_ref": input_artifact_ref,
-        "writing_mode_hint": "vertical",
-        "region_padding": 12,
-        "merge_regions": True,
-        "merge_gap_px": 24,
-        "merge_min_overlap_ratio": 0.25,
-        "reading_order_mode": "vertical_rtl",
-        "min_ocr_region_area_px": 160,
-        "min_ocr_region_area_ratio": 0.00015,
-        "max_text_density_per_1000_px2": 1.5,
-        "small_region_long_text_area_px": 6000,
-        "small_region_long_text_area_ratio": 0.004,
-        "small_region_long_text_min_chars": 16,
-        "hallucination_action": "mark",
-    }
-
-
-def _resolve_primary_bitmap_artifact_ref(artifacts: dict[str, ArtifactDescriptor]) -> str:
-    for artifact_ref, descriptor in artifacts.items():
-        if descriptor.kind == "bitmap":
-            return artifact_ref
-    raise ValueError("Model jobs require at least one bitmap artifact")
-
-
-# --- AI provider routing ------------------------------------------------------
-#
-# SaaS requests come from the browser, but the platform key is attached here on
-# the server. Letting the client pick endpoints/backends/models in SaaS would
-# let it redirect the platform key anywhere (e.g. a client-set
-# openai_compatible_base_url would receive the platform key), so in SaaS the
-# client may only choose the credential mode and a personal provider from a
-# fixed list; everything else comes from server config. Local (standalone)
-# runs are the user's own machine and keep the metadata overrides.
-
-def _job_status_from_stage_status(status: StageStatus) -> ModelJobStatus:
-    if status is StageStatus.SUCCEEDED:
-        return ModelJobStatus.SUCCEEDED
-    if status is StageStatus.PARTIAL:
-        return ModelJobStatus.PARTIAL
-    return ModelJobStatus.FAILED
-
-
-def _error_from_stage_reports(stage_reports: list[StageReport]) -> dict[str, Any] | None:
-    for report in reversed(stage_reports):
-        if report.status is StageStatus.FAILED:
-            return _error_payload(
-                code=report.error_code or "model_stage_failed",
-                message=report.error_message or f"{report.stage_name} failed",
-                details={"stage_name": report.stage_name},
-            )
-    return None

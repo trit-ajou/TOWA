@@ -22,7 +22,8 @@ except ImportError as exc:  # pragma: no cover - local environment helper
     ) from exc
 
 from model_engine.api.app import create_app
-from model_engine.api.jobs import ModelJobManager, OrchestratedJobExecutor
+from model_engine.api.jobs import ModelJobManager
+from model_engine.api.operations import OrchestratedJobExecutor
 
 
 def main() -> int:

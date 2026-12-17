@@ -63,19 +63,15 @@ def build_manga_ocr_manifest() -> StageManifest:
 
 
 def build_manga_ocr_adapter() -> CallableModelAdapter:
-    return CallableModelAdapter.from_import_path(
+    return CallableModelAdapter(
         build_manga_ocr_manifest(),
-        import_path="model_engine.builtin_models.manga_ocr:manga_ocr_handler",
+        entrypoint=run_manga_ocr,
     )
 
 
 def register_manga_ocr_model(registry: ModelRegistry) -> str:
     registry.register(build_manga_ocr_adapter())
     return MANGA_OCR_MODEL_ID
-
-
-def manga_ocr_handler(request: StageRequest) -> StageResponse:
-    return run_manga_ocr(request)
 
 
 def run_manga_ocr(
