@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import sys
 from typing import Callable, Optional
@@ -14,12 +13,9 @@ from PIL import Image
 
 from model_engine.builtin_models import (
     CRAFT_TEXT_DETECTION_MODEL_ID,
-    MINDLOGIC_IMAGE_MODEL,
-    MINDLOGIC_INPAINT_MODEL_ID,
-    NANOBANANA_INPAINT_MODEL_ID,
+    INPAINT_MODEL_ID,
     register_craft_text_detection_model,
-    register_mindlogic_inpaint_model,
-    register_nanobanana_inpaint_model,
+    register_inpaint_model,
 )
 from model_engine.contracts.artifacts import ArtifactDescriptor
 from model_engine.contracts.document_ir import DocumentIR
@@ -27,6 +23,8 @@ from model_engine.contracts.models import StageKind
 from model_engine.contracts.stages import ExecutionMode, StageRequest, StageRuntimeContext, StageResponse
 from model_engine.models import ModelRegistry
 from model_engine.orchestrator import PipelineOrchestrator
+from model_engine.providers import Capability
+from model_engine.scripts.provider_cli import add_provider_argument, provider_api_key, session_secrets
 from model_engine.stages import AdapterBackedStage, Stage, run_mask_or_erase_planning
 
 
@@ -57,7 +55,7 @@ class FunctionStage(Stage):
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run built-in CRAFT -> planner -> nanobanana inpaint on a sample image."
+        description="Run built-in CRAFT -> planner -> provider inpaint on a sample image."
     )
     parser.add_argument(
         "--image",
@@ -69,12 +67,7 @@ def main() -> int:
         default="model_engine/.runtime",
         help="Directory used for generated transaction artifacts.",
     )
-    parser.add_argument(
-        "--provider",
-        choices=("nanobanana", "mindlogic"),
-        default="nanobanana",
-        help="Inpaint provider adapter to run.",
-    )
+    add_provider_argument(parser, "--provider", Capability.IMAGE_EDIT, default="gemini")
     parser.add_argument(
         "--api-key-env",
         default=None,
@@ -111,12 +104,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    api_key_env = args.api_key_env or _default_api_key_env(args.provider)
-    api_key = os.environ.get(api_key_env)
-    if not api_key:
-        raise RuntimeError(
-            f"Missing {args.provider} API key. Set the environment variable {api_key_env} before running."
-        )
+    api_key = provider_api_key(args.provider, api_key_env=args.api_key_env)
 
     image_path = Path(args.image).resolve()
     if not image_path.exists():
@@ -146,10 +134,7 @@ def main() -> int:
 
     registry = ModelRegistry()
     register_craft_text_detection_model(registry)
-    register_nanobanana_inpaint_model(registry)
-    register_mindlogic_inpaint_model(registry)
-    inpaint_model_id = _inpaint_model_id(args.provider)
-    inpaint_model_name = args.model_name or _default_model_name(args.provider)
+    register_inpaint_model(registry)
 
     stages: list[Stage] = [
         AdapterBackedStage(
@@ -177,10 +162,10 @@ def main() -> int:
             "inpaint",
             stage_kind=StageKind.INPAINT,
             registry=registry,
-            preferred_model_id=inpaint_model_id,
+            preferred_model_id=INPAINT_MODEL_ID,
             config={
                 "input_artifact_ref": input_artifact.artifact_ref,
-                "model_name": inpaint_model_name,
+                **({"model_name": args.model_name} if args.model_name else {}),
                 "provider": args.provider,
                 "target_layer_id": "layer_inpainting",
             },
@@ -195,7 +180,7 @@ def main() -> int:
             mode=ExecutionMode.LOCAL,
             workspace_uri=workspace_path.as_uri(),
             requested_by="run_inpaint_sample",
-            session_provider_secrets={args.provider: api_key},
+            session_provider_secrets=session_secrets({args.provider: api_key}),
         ),
         initial_artifacts={input_artifact.artifact_ref: input_artifact},
         job_id="job_inpaint_sample",
@@ -246,24 +231,6 @@ def _media_type_for_suffix(suffix: str) -> str:
     if normalized == ".webp":
         return "image/webp"
     return "image/png"
-
-
-def _default_api_key_env(provider: str) -> str:
-    if provider == "mindlogic":
-        return "TOWA_MINDLOGIC_API_KEY"
-    return "TOWA_NANOBANANA_API_KEY"
-
-
-def _inpaint_model_id(provider: str) -> str:
-    if provider == "mindlogic":
-        return MINDLOGIC_INPAINT_MODEL_ID
-    return NANOBANANA_INPAINT_MODEL_ID
-
-
-def _default_model_name(provider: str) -> str:
-    if provider == "mindlogic":
-        return MINDLOGIC_IMAGE_MODEL
-    return "gemini-3.1-flash-image-preview"
 
 
 if __name__ == "__main__":

@@ -26,12 +26,6 @@ export const PERSONAL_PROVIDERS: { id: PersonalProvider; label: string; hint: st
   },
 ]
 
-// model_engine provider ids each personal provider's key is used for.
-const PROVIDER_SECRET_IDS: Record<PersonalProvider, string[]> = {
-  factchat: ['openai_compatible', 'mindlogic'],
-  gemini: ['translation_provider', 'nanobanana'],
-}
-
 export const DEFAULT_AI_CREDENTIALS: AiCredentialSettings = { mode: 'cloud', provider: 'factchat', keys: {} }
 
 const STORAGE_PREFIX = 'towa.ai-credentials.'
@@ -105,7 +99,8 @@ export function jobCredentialContext(settings: AiCredentialSettings): JobCredent
   if (!key) return null
   return {
     metadata: { credential_mode: 'personal', personal_provider: settings.provider },
-    session_provider_secrets: Object.fromEntries(PROVIDER_SECRET_IDS[settings.provider].map((id) => [id, key])),
+    // Personal provider ids are model_engine provider registry ids, so one key covers every stage.
+    session_provider_secrets: { [settings.provider]: key },
   }
 }
 

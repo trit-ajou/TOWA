@@ -115,7 +115,12 @@ class MangaOcrTests(unittest.TestCase):
 
             self.assertEqual(MANGA_OCR_MODEL_ID, selection.manifest.model_id)
 
-    def test_manga_ocr_recognizer_is_reused_from_stage_config(self) -> None:
+    def test_manga_ocr_recognizer_is_reused_across_pages(self) -> None:
+        from model_engine.builtin_models.ocr_runtime import _recognizer
+
+        _recognizer.cache_clear()
+        self.addCleanup(_recognizer.cache_clear)
+
         class _FakeMangaOcr:
             instances = 0
 
@@ -130,8 +135,8 @@ class MangaOcrTests(unittest.TestCase):
         fake_module.MangaOcr = _FakeMangaOcr
         config: dict[str, object] = {"writing_mode_hint": "vertical"}
         with patch.dict(sys.modules, {"manga_ocr": fake_module}):
-            _recognize_with_manga_ocr(Image.new("RGB", (8, 8)), config)
-            _recognize_with_manga_ocr(Image.new("RGB", (8, 8)), config)
+            _recognize_with_manga_ocr(Image.new("RGB", (8, 8)), dict(config))
+            _recognize_with_manga_ocr(Image.new("RGB", (8, 8)), dict(config))
 
         self.assertEqual(1, _FakeMangaOcr.instances)
 

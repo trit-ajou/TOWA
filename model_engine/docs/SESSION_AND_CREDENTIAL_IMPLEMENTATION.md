@@ -6,9 +6,9 @@
 
 관련 문서:
 
-- `docs/http-contract.md`
-- `docs/service-engine-boundary.md`
-- `docs/ui-model-abstract-boundary.md`
+- `docs/contracts/http-contract.md`
+- `docs/architecture/service-engine-boundary.md`
+- `docs/architecture/ui-model-abstract-boundary.md`
 - `ui_engine/towa-app/src/backend/real.ts`
 - `model_engine/api/app.py`
 - `model_engine/api/service_bridge.py`
@@ -263,8 +263,8 @@ credential은 orchestrator가 stage 실행 직전에 resolve해서 stage request
 | personal | `metadata.credential_mode="personal"`, `metadata.personal_provider` ∈ `factchat`·`gemini`, `session_provider_secrets` | `USER_PERSONAL_SESSION` 만 — 없으면 stage 실패, **platform fallback 금지** | 생략 | 사용자 provider 직접 |
 
 - 알 수 없는 `personal_provider`는 job create에서 `422 invalid_personal_provider`.
-- personal provider별 라우팅은 서버가 정한다. factchat은 번역 `openai_compatible`(FactChat 게이트웨이) + 인페인팅 `mindlogic`, gemini는 번역 `translation_provider`(Gemini Developer API, `gemini_vertexai=False`) + 인페인팅 `nanobanana`. 키는 해당 provider id로 `session_provider_secrets`에 실린다.
-- **보안**: SaaS에서는 클라이언트 `metadata`의 provider 라우팅 override(`openai_compatible_base_url`, `openai_compatible_api_key`, `translation_backend`, `translation_model_name`, `inpaint_provider`, `inpaint_model_name`)를 무시한다. 플랫폼 키는 서버에서 붙으므로, 이를 허용하면 클라이언트가 플랫폼 키를 임의 주소로 보낼 수 있었다. local 실행은 사용자 자신의 환경이라 override를 유지한다.
+- personal provider는 provider 레지스트리(`model_engine/providers/builtin.py`)에서 `personal_saas=True`인 provider다. 번역·인페인팅 모두 그 provider의 기본 모델로 서버가 라우팅한다(`model_engine/api/provider_routing.py`). factchat은 FactChat 게이트웨이(번역은 OpenAI chat 방식, 인페인팅은 이미지 생성 엔드포인트), gemini는 Gemini Developer API(`gemini_vertexai=False`)다. 키는 `session_provider_secrets[<provider id>]` 하나로 실린다.
+- **보안**: SaaS에서는 클라이언트 `metadata`의 provider 라우팅 override(`translation_provider`, `translation_model_name`, `inpaint_provider`, `inpaint_model_name`, `openai_compatible_base_url`)를 무시한다. 플랫폼 키는 서버에서 붙으므로, 이를 허용하면 클라이언트가 플랫폼 키를 임의 주소로 보낼 수 있다. local 실행은 사용자 자신의 환경이라 override를 유지한다.
 - **클라우드 권한** (service_engine): 관리자가 클라우드 비밀번호를 설정하면(`dev_admin set-cloud-password`), `POST /auth/cloud-access`로 한 번 입력한 계정만 platform mode의 usage hold가 통과한다(`403 cloud_access_required`). 권한은 계정에 유지되고 비밀번호 변경·해제 시 전원 해제된다. 미설정이면 로그인한 모두에게 열린다.
 - 개인 키는 서버에 저장하지 않는다. UI가 브라우저(`towa.ai-credentials.<userId>`)에 보관하고 AI job 요청에만 싣는다.
 

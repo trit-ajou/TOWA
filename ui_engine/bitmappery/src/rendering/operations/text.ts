@@ -20,6 +20,7 @@
  * IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
+import { fitDialogue } from "./dialogue";
 import type { Text } from "@/definitions/document";
 import { fastRound } from "@/math/unit-math";
 
@@ -32,6 +33,7 @@ type MeasuredLineDef = {
 export type TextBox = {
     width: number;
     height: number;
+    fitDialogue?: boolean;
 };
 
 /**
@@ -42,6 +44,10 @@ export type TextBox = {
  * the canvas is sized to the text bounding box and drawn at (0,0).
  */
 export const renderMultiLineText = ( ctx: CanvasRenderingContext2D, text: Text, box?: TextBox ): void => {
+    if ( box?.fitDialogue && text.unit === "px" && !text.spacing ) {
+        paintDialogue( ctx, text, Math.max( 1, Math.round( box.width )), Math.max( 1, Math.round( box.height )));
+        return;
+    }
     const measured = measureLines( text.value.split( "\n" ), text, ctx );
     const { lines } = measured;
     const textWidth  = measured.width;
@@ -141,4 +147,27 @@ function measureLines( lines: string[], text: Text, ctx: CanvasRenderingContext2
 function applyTextStyleToContext( text: Text, ctx: CanvasRenderingContext2D ): void {
     ctx.font      = `${text.size}${text.unit} "${text.font}"`;
     ctx.fillStyle = text.color;
+}
+
+function paintDialogue(ctx: CanvasRenderingContext2D, text: Text, width: number, height: number) {
+    ctx.canvas.width = width
+    ctx.canvas.height = height
+    ctx.fillStyle = text.color
+    const font = (size: number) => size + 'px "' + text.font + '"'
+    const { size, lines, leading } = fitDialogue(text.value, width, height, text.size, (line, px) => {
+        ctx.font = font(px)
+        const metrics = ctx.measureText(line)
+        return Math.max(metrics.width, metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight)
+    }, text.lineHeight)
+    ctx.font = font(size)
+    const spare = height - lines.length * leading
+    const top = text.verticalAlign === 'middle' ? spare / 2 : text.verticalAlign === 'bottom' ? spare : 0
+    const sample = ctx.measureText('한Ag')
+    const baseline = (leading + sample.actualBoundingBoxAscent - sample.actualBoundingBoxDescent) / 2
+    lines.forEach((line, i) => {
+        const m = ctx.measureText(line)
+        const room = width - m.actualBoundingBoxLeft - m.actualBoundingBoxRight
+        const left = text.align === 'center' ? room / 2 : text.align === 'right' ? room : 0
+        ctx.fillText(line, Math.round(left + m.actualBoundingBoxLeft), Math.round(top + i * leading + baseline))
+    })
 }

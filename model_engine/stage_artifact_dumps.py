@@ -8,9 +8,8 @@ import re
 import shutil
 import traceback
 from typing import Any
-from urllib.parse import urlparse
 
-from .contracts.artifacts import ArtifactDescriptor
+from .contracts.artifacts import ArtifactDescriptor, path_from_file_uri
 from .contracts.document_ir import DocumentIR
 from .contracts.stages import StageRequest, StageResponse, StageRuntimeContext
 from .ipc.serde import (
@@ -171,7 +170,7 @@ def _copy_artifacts(
             "source_uri": descriptor.uri,
             "phase": phase,
         }
-        source_path = _file_path_from_uri(descriptor.uri)
+        source_path = path_from_file_uri(descriptor.uri)
         if source_path is None:
             entry["copied"] = False
             entry["reason"] = "unsupported_uri"
@@ -201,12 +200,6 @@ def _copy_artifacts(
         copied.append(entry)
     return copied
 
-
-def _file_path_from_uri(uri: str) -> Path | None:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        return None
-    return Path(parsed.path)
 
 
 def _dump_filename(artifact_ref: str, source_path: Path) -> str:

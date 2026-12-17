@@ -4,10 +4,10 @@ FastAPI 기반 `service_engine` 초안입니다.
 
 문서:
 
-- 현재 wire contract: [../docs/http-contract.md](../docs/http-contract.md)
-- 현재 경계/비목표: [../docs/service-engine-boundary.md](../docs/service-engine-boundary.md)
-- project/page storage boundary: [../docs/project-page-storage-boundary.md](../docs/project-page-storage-boundary.md)
-- UI/model 추상 경계: [../docs/ui-model-abstract-boundary.md](../docs/ui-model-abstract-boundary.md)
+- 현재 wire contract: [../docs/contracts/http-contract.md](../docs/contracts/http-contract.md)
+- 현재 경계/비목표: [../docs/architecture/service-engine-boundary.md](../docs/architecture/service-engine-boundary.md)
+- project/page storage boundary: [../docs/architecture/project-page-storage-boundary.md](../docs/architecture/project-page-storage-boundary.md)
+- UI/model 추상 경계: [../docs/architecture/ui-model-abstract-boundary.md](../docs/architecture/ui-model-abstract-boundary.md)
 
 현재 구현 범위:
 

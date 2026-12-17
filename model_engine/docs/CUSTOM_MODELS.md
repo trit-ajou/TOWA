@@ -343,12 +343,13 @@ docker compose -f docker-compose.inference.yml run --rm craft-sample
 
 ### 10-2. Built-in Inpaint 실행
 
-`CRAFT -> mask_or_erase_planning -> nanobanana inpaint` 최소 흐름은 아래 스크립트로 실행한다.
+`CRAFT -> mask_or_erase_planning -> provider inpaint` 최소 흐름은 아래 스크립트로 실행한다. `--provider`는 이미지 편집이 되는 provider(`gemini`, `factchat`, `openai`, `codex_cli`) 중 하나다.
 
 ```bash
-export TOWA_NANOBANANA_API_KEY="YOUR_API_KEY"
+export TOWA_GEMINI_API_KEY="YOUR_API_KEY"
 
 python3 model_engine/scripts/run_inpaint_sample.py \
+  --provider gemini \
   --image model_engine/samples/dlsite/sample.jpg \
   --workspace model_engine/.runtime
 ```
@@ -360,7 +361,8 @@ python3 model_engine/scripts/run_inpaint_sample.py \
 - planner mask는 provider에 보내지 않고 로컬 `inpainting layer` 합성에만 쓴다.
 - 생성 파일은 모두 transaction 경로 아래에 저장된다.
 - provider가 멈추거나 timeout이면 stage는 `failed`가 되고, partial bitmap + failure snapshot이 남는다.
-- provider별 기본 image model은 다르다. Vertex `nanobanana`는 `gemini-3.1-flash-image-preview`를 사용하지만, Mindlogic inpaint는 Google edit endpoint의 `imagen-3.0-capability-001`를 기본값으로 사용한다.
+- provider별 기본 image model은 provider 레지스트리(`model_engine/providers/builtin.py`)에 있다. `--model-name`으로 바꿀 수 있다.
+- `codex_cli`는 API 키 없이 이 컴퓨터의 Codex CLI 로그인을 쓰는 local 전용 provider다. 이미지 생성 외 도구 호출은 막는다(`providers/image_edit/codex_cli.py` 참고).
 
 결과물을 보는 위치:
 
@@ -374,13 +376,13 @@ python3 model_engine/scripts/run_inpaint_sample.py \
   - `model_engine/.runtime/transactions/pipe_inpaint_sample/inpaint/.../inpainting.png`
   - 실패 시 같은 디렉터리 아래 `partial_inpainting.png`, `failure_snapshot.json`
 
-기본 API 키 환경 변수 이름은 `TOWA_NANOBANANA_API_KEY`이며, 필요하면 `--api-key-env`로 바꿀 수 있다.
+API 키 환경 변수 이름은 `TOWA_<PROVIDER>_API_KEY`(예: `TOWA_GEMINI_API_KEY`)이며, 필요하면 `--api-key-env`로 바꿀 수 있다.
 
 Compose로 실행하면 더 단순하다.
 
 ```bash
 cd model_engine
-export TOWA_NANOBANANA_API_KEY="YOUR_API_KEY"
+export TOWA_GEMINI_API_KEY="YOUR_API_KEY"
 docker compose -f docker-compose.inference.yml run --rm inpaint-sample
 ```
 
@@ -459,29 +461,23 @@ Compose 파일은 OCR 실행 시 아래 cache를 재사용한다.
 
 ```json
 {
-  "TOWA_TRANSLATION_BACKEND": "openai_compatible",
+  "TOWA_TRANSLATION_PROVIDER": "openai_compatible",
   "TOWA_TRANSLATION_MODEL_NAME": "local-model",
   "TOWA_OPENAI_COMPATIBLE_BASE_URL": "http://host.docker.internal:1234/v1",
   "TOWA_OPENAI_COMPATIBLE_API_KEY": "",
-  "TOWA_TRANSLATION_PROVIDER_API_KEY": "",
-  "TOWA_NANOBANANA_API_KEY": ""
+  "TOWA_GEMINI_API_KEY": ""
 }
 ```
 
-Mindlogic API Gateway로 번역과 인페인트를 모두 테스트할 때는 같은 API key를 아래처럼 연결한다.
+FactChat(Mindlogic API Gateway)으로 번역과 인페인트를 모두 테스트할 때는 두 stage의 provider를 `factchat`으로 두고 키 하나만 넣는다.
 실제 key는 `model_engine/.runtime/runtime_config.json` 또는 환경변수에만 두고 Git에 커밋하지 않는다.
 
 ```json
 {
-  "TOWA_TRANSLATION_BACKEND": "openai_compatible",
-  "TOWA_TRANSLATION_MODEL_NAME": "gemini-3.1-flash-lite-preview",
-  "TOWA_OPENAI_COMPATIBLE_BASE_URL": "https://factchat-cloud.mindlogic.ai/v1/gateway",
-  "TOWA_OPENAI_COMPATIBLE_API_KEY": "YOUR_MINDLOGIC_API_KEY",
-  "TOWA_INPAINT_PROVIDER": "mindlogic",
-  "TOWA_MINDLOGIC_API_KEY": "YOUR_MINDLOGIC_API_KEY",
-  "inpaint": {
-    "provider": "mindlogic",
-    "mindlogic_api_key": "YOUR_MINDLOGIC_API_KEY"
+  "TOWA_TRANSLATION_PROVIDER": "factchat",
+  "TOWA_INPAINT_PROVIDER": "factchat",
+  "providers": {
+    "factchat": {"api_key": "YOUR_FACTCHAT_API_KEY"}
   }
 }
 ```
@@ -489,12 +485,9 @@ Mindlogic API Gateway로 번역과 인페인트를 모두 테스트할 때는 �
 동일 설정을 환경변수로 넣을 때는 아래 키를 사용한다.
 
 ```bash
-export TOWA_TRANSLATION_BACKEND=openai_compatible
-export TOWA_TRANSLATION_MODEL_NAME=gemini-3.1-flash-lite-preview
-export TOWA_OPENAI_COMPATIBLE_BASE_URL=https://factchat-cloud.mindlogic.ai/v1/gateway
-export TOWA_OPENAI_COMPATIBLE_API_KEY=YOUR_MINDLOGIC_API_KEY
-export TOWA_INPAINT_PROVIDER=mindlogic
-export TOWA_PLATFORM_PROVIDER_MINDLOGIC_API_KEY=YOUR_MINDLOGIC_API_KEY
+export TOWA_TRANSLATION_PROVIDER=factchat
+export TOWA_INPAINT_PROVIDER=factchat
+export TOWA_PLATFORM_PROVIDER_FACTCHAT_API_KEY=YOUR_FACTCHAT_API_KEY
 ```
 
 ```bash
@@ -509,8 +502,8 @@ python3 model_engine/scripts/run_translation_sample.py \
 - canonical translation artifact는 `translated_text_blocks` JSON이다.
 - 기본 샘플은 OpenAI-compatible `/v1/chat/completions`를 사용한다.
 - Docker Compose에서는 호스트 LM Studio/Ollama/custom proxy 접근을 위해 기본 base URL을 `http://host.docker.internal:1234/v1`로 둔다.
-- Mindlogic API Gateway를 쓰는 경우 base URL은 `https://factchat-cloud.mindlogic.ai/v1/gateway`까지만 넣는다. adapter가 `/chat/completions`를 붙인다.
-- Vertex를 쓰려면 `TOWA_TRANSLATION_BACKEND=vertex`와 `TOWA_TRANSLATION_PROVIDER_API_KEY`를 함께 설정한다.
+- `factchat` provider는 게이트웨이 주소를 레지스트리에 갖고 있어 base URL 설정이 필요 없다. base URL은 `openai_compatible` provider에만 쓴다.
+- Gemini를 쓰려면 `TOWA_TRANSLATION_PROVIDER=gemini`와 `TOWA_GEMINI_API_KEY`를 함께 설정한다. Vertex로 보내려면 `TOWA_GEMINI_USE_VERTEX=1`을 더한다.
 
 Compose로 실행하면 더 단순하다.
 

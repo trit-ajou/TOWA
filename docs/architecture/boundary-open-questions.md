@@ -5,7 +5,7 @@ v1 boundary 문서에서 일부 전제는 이미 고정했고, 일부 항목은 
 
 관련 문서:
 
-- [http-contract.md](http-contract.md)
+- [http-contract.md](../contracts/http-contract.md)
 - [service-engine-boundary.md](service-engine-boundary.md)
 - [project-page-storage-boundary.md](project-page-storage-boundary.md)
 - [ui-model-abstract-boundary.md](ui-model-abstract-boundary.md)
@@ -79,7 +79,7 @@ Resolved in current implementation.
 
 권장:
 
-- 합의 후 `docs/http-contract.md`에 canonical section을 추가하거나 별도 `docs/ui-model-contract.md`를 만든다
+- 합의 후 `docs/contracts/http-contract.md`에 canonical section을 추가하거나 별도 `docs/ui-model-contract.md`를 만든다
 
 참고:
 

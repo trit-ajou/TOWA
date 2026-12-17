@@ -1,25 +1,29 @@
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from datetime import datetime, timezone
-import json
-from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
 
 from PIL import Image
 
 from ..adapters.callable import CallableModelAdapter
-from ..contracts.artifacts import ArtifactDescriptor
+from ..contracts.artifacts import ArtifactDescriptor, require_file_path
 from ..contracts.document_ir import Point, TextBlock
 from ..contracts.models import ResourceProfile, StageKind, StageManifest
 from ..contracts.ocr_text_blocks import OcrTextBlocksPayload
 from ..contracts.patches import PatchOperation
-from ..contracts.stages import ExecutionMode, StageReport, StageRequest, StageResponse, StageStatus
+from ..contracts.stages import (
+    ExecutionMode,
+    StageReport,
+    StageRequest,
+    StageResponse,
+    StageStatus,
+)
 from ..contracts.text_regions import TextRegion, text_regions_payload_from_mapping
 from ..models.registry import ModelRegistry
 from ..storage import stage_run_slug, stage_transaction_dir
-
+from .reading_order import vertical_rtl
 
 MANGA_OCR_MODEL_ID = "builtin.manga_ocr.recognizer"
 _OCR_TEXT_BLOCKS_MEDIA_TYPE = "application/json"
@@ -82,9 +86,9 @@ def run_manga_ocr(
     started_at = datetime.now(timezone.utc)
     bitmap_artifact = _resolve_bitmap_artifact(request)
     text_regions_artifact = _resolve_text_regions_artifact(request)
-    image_path = _file_path_from_uri(bitmap_artifact.uri)
+    image_path = require_file_path(bitmap_artifact.uri, owner="manga-ocr")
     text_regions_payload = text_regions_payload_from_mapping(
-        json.loads(_file_path_from_uri(text_regions_artifact.uri).read_text(encoding="utf-8"))
+        json.loads(require_file_path(text_regions_artifact.uri, owner="manga-ocr").read_text(encoding="utf-8"))
     )
     stage_config = dict(request.stage_config)
     recognizer = recognize_region_fn or _recognize_with_manga_ocr
@@ -201,12 +205,6 @@ def _resolve_text_regions_artifact(request: StageRequest) -> ArtifactDescriptor:
             return artifact
     raise ValueError("manga-ocr requires a text_regions artifact")
 
-
-def _file_path_from_uri(uri: str) -> Path:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        raise RuntimeError("manga-ocr currently supports only file:// artifacts")
-    return Path(parsed.path)
 
 
 def _recognize_text_blocks(
@@ -404,7 +402,7 @@ def _filter_small_regions(
 
 def _sort_regions_for_reading_order(regions: list[TextRegion], *, mode: str) -> list[TextRegion]:
     if mode == "vertical_rtl":
-        return sorted(regions, key=_vertical_rtl_region_key)
+        return vertical_rtl(regions, lambda r: r.bbox)
     if mode == "horizontal_ltr":
         return sorted(regions, key=_horizontal_ltr_region_key)
     return sorted(
@@ -420,10 +418,6 @@ def _sort_regions_for_reading_order(regions: list[TextRegion], *, mode: str) -> 
 def _group_reading_order_key(group: list[TextRegion]) -> tuple[float, float, float, float]:
     bbox = _union_bbox([region.bbox for region in group])
     return _vertical_rtl_bbox_key(bbox)
-
-
-def _vertical_rtl_region_key(region: TextRegion) -> tuple[float, float, float, float]:
-    return _vertical_rtl_bbox_key(region.bbox)
 
 
 def _vertical_rtl_bbox_key(bbox: dict[str, float]) -> tuple[float, float, float, float]:
@@ -683,18 +677,9 @@ def _write_ocr_text_blocks_artifact(
 
 
 def _recognize_with_manga_ocr(image: Image.Image, config: dict[str, object]) -> dict[str, Any]:
-    recognizer = config.get("_manga_ocr_recognizer")
-    if recognizer is None:
-        try:
-            from manga_ocr import MangaOcr
-        except ImportError as exc:
-            raise RuntimeError(
-                "manga-ocr is not installed. Add it to the local environment before running the built-in OCR stage."
-            ) from exc
+    from .ocr_runtime import recognize
 
-        recognizer = MangaOcr()
-        config["_manga_ocr_recognizer"] = recognizer
-    recognized_text = recognizer(image)
+    recognized_text = recognize(image)
     return {
         "text": recognized_text,
         "confidence": None,

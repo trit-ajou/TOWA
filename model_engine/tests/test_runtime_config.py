@@ -11,24 +11,24 @@ class RuntimeConfigTests(unittest.TestCase):
     def test_load_runtime_config_reads_json_object(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "runtime_config.json"
-            path.write_text('{"TOWA_TRANSLATION_BACKEND": "openai_compatible"}', encoding="utf-8")
+            path.write_text('{"TOWA_TRANSLATION_PROVIDER": "factchat"}', encoding="utf-8")
 
             config = load_runtime_config(config_path=str(path))
 
-            self.assertEqual("openai_compatible", config["TOWA_TRANSLATION_BACKEND"])
+            self.assertEqual("factchat", config["TOWA_TRANSLATION_PROVIDER"])
 
     def test_runtime_config_value_prefers_env_over_json(self) -> None:
         config = {
-            "TOWA_TRANSLATION_BACKEND": "openai_compatible",
+            "TOWA_TRANSLATION_PROVIDER": "factchat",
             "translation": {"model_name": "json-model"},
         }
 
         self.assertEqual(
-            "vertex",
+            "gemini",
             runtime_config_value(
                 config,
-                "TOWA_TRANSLATION_BACKEND",
-                environ={"TOWA_TRANSLATION_BACKEND": "vertex"},
+                "TOWA_TRANSLATION_PROVIDER",
+                environ={"TOWA_TRANSLATION_PROVIDER": "gemini"},
             ),
         )
         self.assertEqual(

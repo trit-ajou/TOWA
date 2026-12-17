@@ -62,19 +62,19 @@ describe('jobCredentialContext', () => {
     expect(jobCredentialContext(DEFAULT_AI_CREDENTIALS)).toEqual({})
   })
 
-  it('personal FactChat sends the key for both FactChat gateways', () => {
+  it('personal FactChat sends the key once, under the provider id', () => {
     const s = withPersonalKey({ ...DEFAULT_AI_CREDENTIALS, mode: 'personal', provider: 'factchat' }, 'factchat', 'k')
     expect(jobCredentialContext(s)).toEqual({
       metadata: { credential_mode: 'personal', personal_provider: 'factchat' },
-      session_provider_secrets: { openai_compatible: 'k', mindlogic: 'k' },
+      session_provider_secrets: { factchat: 'k' },
     })
   })
 
-  it('personal Gemini sends the key for the Gemini translation and image providers', () => {
+  it('personal Gemini sends the key once, under the provider id', () => {
     const s = withPersonalKey({ ...DEFAULT_AI_CREDENTIALS, mode: 'personal', provider: 'gemini' }, 'gemini', 'g')
     expect(jobCredentialContext(s)).toEqual({
       metadata: { credential_mode: 'personal', personal_provider: 'gemini' },
-      session_provider_secrets: { translation_provider: 'g', nanobanana: 'g' },
+      session_provider_secrets: { gemini: 'g' },
     })
   })
 

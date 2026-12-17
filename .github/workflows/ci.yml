@@ -22,7 +22,7 @@ jobs:
           python-version: "3.11"
       - name: Install deps
         # requirements-api = base + fastapi/uvicorn 등(가벼움). test_job_api가 fastapi를 요구한다.
-        run: pip install -r model_engine/requirements-api.txt
+        run: pip install -r model_engine/requirements-api.txt "numpy<2" opencv-python-headless==4.7.0.72
       - name: Run model-engine tests
         # PYTHONPATH=workspace root: 테스트가 `from model_engine.xxx`로 import한다.
         run: PYTHONPATH=. python3 -m unittest discover -s model_engine/tests -v

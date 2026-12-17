@@ -7,7 +7,7 @@ from enum import Enum
 import hashlib
 from pathlib import Path
 from typing import Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 
 class ArtifactStatus(str, Enum):
@@ -101,7 +101,7 @@ class InMemoryArtifactRegistry(ArtifactRegistry):
         if descriptor.is_expired():
             return False
 
-        path = _path_from_uri(descriptor.uri)
+        path = path_from_file_uri(descriptor.uri)
         if path is None:
             return True
         if not path.exists():
@@ -148,7 +148,7 @@ class InMemoryArtifactRegistry(ArtifactRegistry):
                 continue
 
             if remove_files:
-                path = _path_from_uri(descriptor.uri)
+                path = path_from_file_uri(descriptor.uri)
                 if path and path.exists():
                     path.unlink()
             removed.append(artifact_ref)
@@ -159,11 +159,23 @@ class InMemoryArtifactRegistry(ArtifactRegistry):
         return dict(self._items)
 
 
-def _path_from_uri(uri: str) -> Optional[Path]:
+def path_from_file_uri(uri: str) -> Optional[Path]:
+    """Local path of a file:// URI, or None for any other scheme.
+
+    Path.as_uri() percent-encodes spaces and non-ASCII names, so the path must be
+    unquoted on the way back or pages under such folders cannot be opened.
+    """
     parsed = urlparse(uri)
     if parsed.scheme != "file":
         return None
-    return Path(parsed.path)
+    return Path(unquote(parsed.path))
+
+
+def require_file_path(uri: str, *, owner: str) -> Path:
+    path = path_from_file_uri(uri)
+    if path is None:
+        raise RuntimeError(f"{owner} currently supports only file:// artifacts")
+    return path
 
 
 def _sha256_for_file(path: Path) -> str:

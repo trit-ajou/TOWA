@@ -149,6 +149,7 @@ async function runAction(action: AiOperationKind) {
         backend: backend.aiJobs,
         fileAdapter,
         snapshot: final,
+        primaryBitmap: input.primaryBitmap,
         projectId: proj,
         pageId,
         markDirty,

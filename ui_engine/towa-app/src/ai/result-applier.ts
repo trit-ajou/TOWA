@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/vue-query'
 import type { AiJobSnapshot, AiJobsBackend, TransportPatchOperation } from '@/backend/contracts'
 import type { FileAdapter, PageSummary } from '@/file-adapter'
 import type { LayerTextMeta, TextPolygon, WritingMode } from '@/types/text-block'
+import { sizeNewDialogueBoxes } from './dialogue-boxes'
 import { queryKeys } from '@/composables/queryKeys'
 import { pageBinaryCache, thumbnailCache } from '@/file-adapter/cache-instances'
 // @ts-expect-error bitmappery JS module
@@ -36,6 +37,7 @@ export interface ApplyAiJobSnapshotOptions {
   onBackgroundApplied?: (pageIndex: number) => void
   sessionKey?: string | null
   appliedAt?: Date
+  primaryBitmap?: Blob
 }
 
 export interface ApplyAiJobSnapshotResult {
@@ -113,6 +115,7 @@ async function applyOnActive(
   const docH = docForSize?.height ?? 1200
 
   const layerSet = buildTextLayers(options.snapshot.documentPatch.patches, operationLabel, timestamp, docW, docH)
+  await sizeNewDialogueBoxes(layerSet.textLayers, options.primaryBitmap)
   const graphicLayers = await fetchAndBuildGraphicLayers(options, docW, docH, operationLabel, timestamp)
 
   if (layerSet.replaceTextLayers) {
@@ -192,6 +195,7 @@ async function applyInBackground(
   const operationLabel = toOperationLabel(options.snapshot.operationKind)
   const timestamp = formatLayerTimestamp(options.appliedAt ?? new Date())
   const layerSet = buildTextLayers(options.snapshot.documentPatch.patches, operationLabel, timestamp, docW, docH)
+  await sizeNewDialogueBoxes(layerSet.textLayers, options.primaryBitmap)
   const graphicLayers = await fetchAndBuildGraphicLayers(options, docW, docH, operationLabel, timestamp)
 
   // 2) Mutate the detached document — no store mutations, so the user's
@@ -499,8 +503,7 @@ function createAiTextLayerFromPayload(
     ...(writingMode ? { writingMode } : {}),
     ...(sourceRegionRef ? { sourceRegionRef } : {}),
   }
-  // 박스 = bbox.width/height. document 전체가 아닌 검출된 박스 그대로 보존하여
-  // box-mode 렌더에서 정렬 기준으로 사용. document 크기는 박스 clamp용으로만.
+  // 검출 크기로 시작하고, 새 레이어에만 원본의 여백을 반영한다.
   const width = Math.min(Math.max(1, Math.round(bbox.width)), Math.max(1, docW))
   const height = Math.min(Math.max(1, Math.round(bbox.height)), Math.max(1, docH))
   return LayerFactory.create({

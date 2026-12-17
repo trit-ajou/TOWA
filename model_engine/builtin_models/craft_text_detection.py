@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from collections import OrderedDict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
+from functools import lru_cache
+from hashlib import sha256
 import inspect
 import json
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
 
 import numpy as np
 from PIL import Image
 
 from ..adapters.callable import CallableModelAdapter
-from ..contracts.artifacts import ArtifactDescriptor
+from ..contracts.artifacts import ArtifactDescriptor, path_from_file_uri
 from ..contracts.document_ir import Point, TextBlock
 from ..contracts.models import ResourceProfile, StageKind, StageManifest
 from ..contracts.patches import PatchOperation
@@ -33,6 +36,10 @@ _TEXT_REGIONS_MEDIA_TYPE = "application/json"
 _DEFAULT_TEXT_THRESHOLD = 0.7
 _DEFAULT_LINK_THRESHOLD = 0.4
 _DEFAULT_LOW_TEXT = 0.4
+_CRAFT_LOCK = Lock()
+_REGION_LOCK = Lock()
+_REGION_CACHE: OrderedDict[tuple, list[TextRegion]] = OrderedDict()
+_MAX_CACHED_PAGES = 16
 
 
 def build_craft_text_detection_manifest() -> StageManifest:
@@ -79,7 +86,7 @@ def run_craft_text_detection(
 ) -> StageResponse:
     started_at = datetime.now(timezone.utc)
     bitmap_artifact = _resolve_bitmap_artifact(request)
-    image_path = _file_path_from_uri(bitmap_artifact.uri)
+    image_path = path_from_file_uri(bitmap_artifact.uri)
     if image_path is None:
         raise RuntimeError(
             "CRAFT text detection currently supports only file:// bitmap artifacts"
@@ -87,12 +94,14 @@ def run_craft_text_detection(
 
     image_width, image_height = _image_size(image_path)
     stage_config = dict(request.stage_config)
-    detect_text_fn = detect_text_fn or _detect_with_craft
-    raw_result = detect_text_fn(str(image_path), stage_config)
-    regions = _normalize_text_regions(
-        raw_result,
-        source_artifact_ref=bitmap_artifact.artifact_ref,
-    )
+    if detect_text_fn is None and request.runtime_context is not None:
+        regions, cache_hit = _original_regions(request, image_path, bitmap_artifact.artifact_ref)
+    else:
+        regions = _normalize_text_regions(
+            (detect_text_fn or _detect_with_craft)(str(image_path), stage_config),
+            source_artifact_ref=bitmap_artifact.artifact_ref,
+        )
+        cache_hit = False
     payload = TextRegionsPayload(
         schema_version=request.schema_version,
         detector="craft",
@@ -117,6 +126,7 @@ def run_craft_text_detection(
         warnings=[],
         metrics={
             "detector": "craft",
+            "detection_cache_hit": cache_hit,
             "region_count": len(payload.regions),
             "input_artifact_ref": bitmap_artifact.artifact_ref,
         },
@@ -175,17 +185,48 @@ def _resolve_bitmap_artifact(request: StageRequest) -> ArtifactDescriptor:
     raise ValueError("CRAFT text detection requires at least one bitmap artifact")
 
 
-def _file_path_from_uri(uri: str) -> Optional[Path]:
-    parsed = urlparse(uri)
-    if parsed.scheme != "file":
-        return None
-    return Path(parsed.path)
-
 
 def _image_size(image_path: Path) -> tuple[int, int]:
     with Image.open(image_path) as image:
         width, height = image.size
     return int(width), int(height)
+
+
+def _original_regions(request: StageRequest, path: Path, source_ref: str) -> tuple[list[TextRegion], bool]:
+    context = request.runtime_context
+    assert context is not None
+    # Uploads get fresh job paths. Share geometry only within the same caller and page.
+    config = {k: v for k, v in request.stage_config.items() if k != "input_artifact_ref"}
+    key = (
+        context.mode, context.requested_by,
+        str(context.metadata.get("client_workspace_uri", context.workspace_uri)),
+        request.document.id, sha256(path.read_bytes()).digest(), json.dumps(config, sort_keys=True),
+    )
+    # Hold through inference so simultaneous detect and inpaint jobs cannot both miss.
+    # The underlying CRAFT model already serializes inference.
+    with _REGION_LOCK:
+        hit = key in _REGION_CACHE
+        if not hit:
+            raw = _detect_with_craft(str(path), request.stage_config)
+            _REGION_CACHE[key] = _normalize_text_regions(raw, source_artifact_ref="")
+            if len(_REGION_CACHE) > _MAX_CACHED_PAGES:
+                _REGION_CACHE.popitem(last=False)
+        _REGION_CACHE.move_to_end(key)
+        return [replace(region, source_artifact_ref=source_ref) for region in _REGION_CACHE[key]], hit
+
+
+def detect_text_polygons(image: Image.Image) -> list[list[tuple[float, float]]]:
+    """Text polygons on an in-memory page, with the same CRAFT settings as text_detection.
+
+    The inpaint stage uses this to find lettering a provider left behind in its edit.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="towa-craft-") as scratch:
+        page_path = Path(scratch) / "page.png"
+        image.convert("RGB").save(page_path)
+        regions = _normalize_text_regions(_detect_with_craft(str(page_path), {}), source_artifact_ref="")
+    return [[(point.x, point.y) for point in region.polygon] for region in regions if region.polygon]
 
 
 def _normalize_text_regions(
@@ -326,7 +367,17 @@ def _write_text_regions_artifact(
             "source_artifact_ref": payload.source_artifact_ref,
         },
     )
+
+
 def _detect_with_craft(image_path: str, config: dict[str, object]) -> dict[str, object]:
+    # Concurrent cache misses can load weights twice. Craft also shares model state during inference.
+    with _CRAFT_LOCK:
+        detector = _craft_detector(bool(config.get("cuda", False)))
+        return detector.detect_text(**_craft_detect_kwargs(detector, image_path, config))
+
+
+@lru_cache(maxsize=2)
+def _craft_detector(cuda: bool) -> Any:
     try:
         from craft_text_detector import Craft
         from craft_text_detector import craft_utils as craft_utils_module
@@ -340,17 +391,7 @@ def _detect_with_craft(image_path: str, config: dict[str, object]) -> dict[str, 
 
     _patch_craft_adjust_result_coordinates(craft_utils_module)
     _patch_craft_predict_numpy(predict_module)
-    detector = Craft(
-        output_dir=None,
-        cuda=bool(config.get("cuda", False)),
-    )
-    try:
-        detect_kwargs = _craft_detect_kwargs(detector, image_path, config)
-        return detector.detect_text(**detect_kwargs)
-    finally:
-        unload_all = getattr(detector, "unload_all_models", None)
-        if callable(unload_all):
-            unload_all()
+    return Craft(output_dir=None, cuda=cuda)
 
 
 def _craft_detect_kwargs(

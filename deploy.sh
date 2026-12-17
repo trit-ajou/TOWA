@@ -3,7 +3,7 @@
 # rebuild its compose stack if changed. Each environment is its own worktree on its own
 # branch (prod worktree -> production, staging -> pre-production); the stack is selected by
 # COMPOSE_PROJECT_NAME in that worktree's .env (docker compose reads it automatically).
-# Usage: `*/5 * * * * cd /home/jy/TOWA-prod && ./deploy.sh >> deploy.log 2>&1` (one cron per env).
+# Usage: `*/5 * * * * cd "$HOME/TOWA-prod" && ./deploy.sh >> deploy.log 2>&1` (one cron per env).
 
 set -e
 

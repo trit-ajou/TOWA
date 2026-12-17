@@ -40,7 +40,7 @@ class ServiceBackedPipelineRunnerTests(unittest.TestCase):
         runner = ServiceBackedPipelineRunner(
             orchestrator=PipelineOrchestrator(
                 credential_resolver=DefaultCredentialResolver(
-                    environ={"TOWA_PLATFORM_PROVIDER_NANOBANANA_API_KEY": "platform-secret"},
+                    environ={"TOWA_PLATFORM_PROVIDER_GEMINI_API_KEY": "platform-secret"},
                 )
             ),
             service_client_factory=lambda _base_url: service_client,
@@ -54,7 +54,7 @@ class ServiceBackedPipelineRunnerTests(unittest.TestCase):
                     "inpaint",
                     status=StageStatus.FAILED,
                     error_code="provider_timeout",
-                    error_message="nanobanana timeout",
+                    error_message="gemini timeout",
                 ),
             ],
             runtime_context=_saas_runtime_context(request_ref="page-2"),

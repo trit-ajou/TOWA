@@ -6,13 +6,13 @@
 
 - 이 문서는 현재 root `docs/`의 abstract boundary를 구현 가능한 형태로 좁힌 draft다.
 - 아직 cross-engine canonical contract로 확정된 문서는 아니다.
-- root 기준 authoritative boundary는 여전히 `../docs/http-contract.md`, `../docs/ui-model-abstract-boundary.md`, `../docs/boundary-open-questions.md`다.
+- root 기준 authoritative boundary는 여전히 `../../docs/contracts/http-contract.md`, `../../docs/architecture/ui-model-abstract-boundary.md`, `../../docs/architecture/boundary-open-questions.md`다.
 
 관련 문서:
 
-- `../docs/http-contract.md`
-- `../docs/ui-model-abstract-boundary.md`
-- `../docs/boundary-open-questions.md`
+- `../../docs/contracts/http-contract.md`
+- `../../docs/architecture/ui-model-abstract-boundary.md`
+- `../../docs/architecture/boundary-open-questions.md`
 - `SESSION_AND_CREDENTIAL_IMPLEMENTATION.md`
 
 ## 1. 목적

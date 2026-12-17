@@ -139,5 +139,19 @@ class ArtifactRegistryTests(unittest.TestCase):
             self.assertEqual(["artifact://sample"], removed)
 
 
+class FileUriTests(unittest.TestCase):
+    def test_round_trips_paths_with_spaces_and_non_ascii(self) -> None:
+        from pathlib import Path
+
+        from model_engine.contracts.artifacts import path_from_file_uri, require_file_path
+
+        path = Path("/tmp/Application Support/ラブコメ 練習/page 001.png")
+        self.assertEqual(path, path_from_file_uri(path.as_uri()))
+        self.assertEqual(path, require_file_path(path.as_uri(), owner="test"))
+        self.assertIsNone(path_from_file_uri("https://example.com/a.png"))
+        with self.assertRaises(RuntimeError):
+            require_file_path("s3://bucket/a.png", owner="test")
+
+
 if __name__ == "__main__":
     unittest.main()

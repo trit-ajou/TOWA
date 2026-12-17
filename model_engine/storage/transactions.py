@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlparse
 
+from ..contracts.artifacts import path_from_file_uri
 from ..contracts.stages import StageRequest
 
 
 def workspace_root_from_request(request: StageRequest) -> Path:
     if request.runtime_context is None:
         return Path("/tmp/towa/workspace")
-    parsed = urlparse(request.runtime_context.workspace_uri)
-    if parsed.scheme != "file":
+    workspace = path_from_file_uri(request.runtime_context.workspace_uri)
+    if workspace is None:
         raise RuntimeError("transaction-scoped storage currently requires file:// workspace_uri")
-    return Path(parsed.path)
+    return workspace
 
 
 def stage_run_slug(stage_run_id: str) -> str:

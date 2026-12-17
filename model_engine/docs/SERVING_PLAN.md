@@ -14,8 +14,8 @@
 - `PROGRESS.md`
 - `IMPLEMENTATION_SUMMARY.md`
 - `UI_MODEL_CONTRACT_DRAFT.md`
-- `../docs/http-contract.md`
-- `../docs/ui-model-implementation.md`
+- `../../docs/contracts/http-contract.md`
+- `../../docs/architecture/ui-model-implementation.md`
 
 ## 1. 현재 상태
 

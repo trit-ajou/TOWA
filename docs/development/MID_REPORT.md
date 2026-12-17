@@ -437,12 +437,12 @@ multipart 요청에서는 metadata뿐 아니라 업로드된 bitmap의 sha256도
 
 루트 `docs/`에는 엔진 간 boundary와 contract를 정리했다.
 
-- `docs/http-contract.md`: 엔진 간 HTTP contract
-- `docs/service-engine-boundary.md`: service 책임 경계
-- `docs/project-page-storage-boundary.md`: project/page 저장 boundary
-- `docs/ui-model-abstract-boundary.md`: UI/model 추상 boundary
-- `docs/ui-model-implementation.md`: 현재 구현 기준 UI/model 연결 가이드
-- `docs/boundary-open-questions.md`: 아직 남은 결정 사항
+- `docs/contracts/http-contract.md`: 엔진 간 HTTP contract
+- `docs/architecture/service-engine-boundary.md`: service 책임 경계
+- `docs/architecture/project-page-storage-boundary.md`: project/page 저장 boundary
+- `docs/architecture/ui-model-abstract-boundary.md`: UI/model 추상 boundary
+- `docs/architecture/ui-model-implementation.md`: 현재 구현 기준 UI/model 연결 가이드
+- `docs/architecture/boundary-open-questions.md`: 아직 남은 결정 사항
 
 `model_engine/docs/`에는 model 내부 구현 기준과 다음 작업 계획을 정리했다.
 

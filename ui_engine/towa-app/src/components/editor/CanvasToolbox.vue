@@ -4,7 +4,7 @@ import { useStore } from 'vuex'
 import {
   Hand, Move, ZoomIn, BoxSelect, Wand2, Brush, Stamp, Eraser,
   PaintBucket, Pipette, Type, RotateCw, Scaling, ArrowLeftRight,
-  ScanText, Languages, Sparkles, GripHorizontal,
+  ScanText, Languages, Sparkles, Workflow, GripHorizontal,
 } from 'lucide-vue-next'
 // @ts-expect-error bitmappery JS module
 import ToolTypes from '@bitmappery/definitions/tool-types'
@@ -51,6 +51,7 @@ const AI_ACTIONS: AiActionDef[] = [
   { id: 'detect',    label: '텍스트 검출', icon: ScanText },
   { id: 'inpaint',   label: '인페인팅',   icon: Sparkles },
   { id: 'translate', label: '번역',       icon: Languages },
+  { id: 'pipeline', label: '한 번에 번역·지우기', icon: Workflow },
 ]
 
 const store = useStore()
@@ -200,7 +201,7 @@ onBeforeUnmount(() => {
       <!-- 드롭다운 메뉴 (우측으로 펼침) -->
       <div
         v-if="aiMenuOpen"
-        class="absolute left-full top-0 ml-1 min-w-[140px] bg-towa-surface border border-towa-border rounded-md shadow-xl shadow-black/40 py-1 z-40"
+        class="absolute left-full top-0 ml-1 min-w-[172px] bg-towa-surface border border-towa-border rounded-md shadow-xl shadow-black/40 py-1 z-40"
       >
         <button
           v-for="a in AI_ACTIONS"

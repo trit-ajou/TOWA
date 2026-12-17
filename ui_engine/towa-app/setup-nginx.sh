@@ -3,9 +3,22 @@
 # Vite dev server (5173) -> nginx (80)
 # 인스턴스 재부팅 시 자동 시작
 
-set -e
+set -eo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+
+# Resolve the invoking developer's Node installation before running sudo.
+APP_USER=$(id -un)
+NODE_PATH_BIN=$(command -v node) || { echo "Node.js is required." >&2; exit 1; }
+NODE_BIN=$(dirname "$NODE_PATH_BIN")
+if [[ $EUID == 0 || ! -x "$NODE_BIN/npm" ]]; then
+    echo "Run as the development user with node and npm installed together." >&2
+    exit 1
+fi
+# These values become unquoted unit fields and sed replacements.
+for field in "$SCRIPT_DIR" "$APP_USER" "$NODE_BIN"; do
+    [[ $field =~ ^[a-zA-Z0-9_./+-]+$ ]] || { echo "Unsupported service path or user" >&2; exit 1; }
+done
 
 # ── nginx 설치 및 설정 ──
 if ! command -v nginx &> /dev/null; then
@@ -38,7 +51,8 @@ sudo systemctl restart nginx
 sudo systemctl enable nginx
 
 # ── systemd service 설정 ──
-sudo cp "$SCRIPT_DIR/towa-dev.service" /etc/systemd/system/towa-dev.service
+sed -e "s|@USER@|$APP_USER|g" -e "s|@APP@|$SCRIPT_DIR|g" -e "s|@BIN@|$NODE_BIN|g" \
+    "$SCRIPT_DIR/towa-dev.service" | sudo tee /etc/systemd/system/towa-dev.service >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl enable towa-dev
 sudo systemctl restart towa-dev
